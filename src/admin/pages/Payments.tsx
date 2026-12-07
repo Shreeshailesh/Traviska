@@ -10,7 +10,6 @@ import {
   RefreshCw,
   Search,
   Send,
-  ShieldAlert,
   XCircle,
 } from "lucide-react";
 import { API_BASE_URL } from "../../api";
@@ -72,7 +71,6 @@ interface PaymentRequestRow {
 
 export default function PaymentsPage() {
   const [requests, setRequests] = useState<PaymentRequestRow[]>([]);
-  const [iciciConfigured, setIciciConfigured] = useState(false);
   const [previewAllowed, setPreviewAllowed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -114,7 +112,6 @@ export default function PaymentsPage() {
         },
       });
       setRequests(res.data.requests || []);
-      setIciciConfigured(Boolean(res.data.iciciConfigured));
       setPreviewAllowed(Boolean(res.data.previewAllowed));
       try {
         const partialRes = await axios.get(`${API_BASE_URL}/api/admin/bookings/partially-paid`, {
@@ -230,23 +227,6 @@ export default function PaymentsPage() {
           <RefreshCw size={14} />
           <span>Refresh</span>
         </button>
-      </div>
-
-      {/* Payment Gateway Provider Status */}
-      <div className={`pay-banner ${iciciConfigured ? "connected" : "disabled"}`}>
-        <ShieldAlert size={18} style={{ flexShrink: 0, marginTop: "1px" }} />
-        <div>
-          <strong>
-            {iciciConfigured
-              ? "Razorpay Payment Gateway Connected"
-              : "Razorpay Payment Gateway Not Configured"}
-          </strong>
-          <div className="pay-banner-sub">
-            {iciciConfigured
-              ? "Live Razorpay payment links, UPI checkout, refunds, and webhook verification are active."
-              : "Configure RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in server environment variables to activate live links."}
-          </div>
-        </div>
       </div>
 
       {/* Partially Paid Customers (Balance Due) */}
