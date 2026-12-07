@@ -2922,7 +2922,7 @@ export const Bookings: React.FC = () => {
         isOpen={Boolean(paymentCollectionBookingId)}
         onClose={() => setPaymentCollectionBookingId(null)}
         title="Payment Collection — Link & Dynamic QR"
-        subtitle="Generate ICICI Payment Link or Dynamic UPI QR using server-calculated booking balances"
+        subtitle="Generate Razorpay Payment Link or Dynamic UPI QR using server-calculated booking balances"
       >
         {paymentCollectionBookingId && (
           <PaymentCollectionPanel

@@ -355,7 +355,7 @@ export default function PaymentCollectionPanel({ bookingId, onUpdated }: Props) 
                 checked={previewMode}
                 onChange={(e) => setPreviewMode(e.target.checked)}
               />
-              <span>Use Local Safe Preview Mode (uncheck to test live ICICI guard)</span>
+              <span>Use Local Safe Preview Mode (uncheck to test live Razorpay guard)</span>
             </label>
           )}
 
@@ -458,7 +458,7 @@ export default function PaymentCollectionPanel({ bookingId, onUpdated }: Props) 
           </div>
           {qrModalReq.isPreviewMode && (
             <div style={{ fontSize: "11.5px", color: "#92400e", background: "#fffbeb", padding: "4px 8px", borderRadius: "6px", marginBottom: "8px" }}>
-              LOCAL PREVIEW ONLY — Not a live ICICI merchant QR
+              LOCAL PREVIEW ONLY — Not a live Razorpay merchant QR
             </div>
           )}
           {(() => {

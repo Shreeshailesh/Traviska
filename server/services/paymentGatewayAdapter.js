@@ -388,7 +388,7 @@ class RazorpayGatewayAdapter extends BasePaymentGatewayAdapter {
   async createPaymentRequest({ bookingId, bookingCode, requestCode, amountPaise, expiresAt, baseUrl, customer }) {
     const client = this.getClient();
     const expireBySec = Math.max(
-      Math.floor(Date.now() / 1000) + 900,
+      Math.floor(Date.now() / 1000) + 960,
       Math.floor(new Date(expiresAt || Date.now() + 3600000).getTime() / 1000)
     );
     const digitsPhone = String(customer?.phone || "").replace(/\D/g, "");
@@ -415,14 +415,21 @@ class RazorpayGatewayAdapter extends BasePaymentGatewayAdapter {
       },
     };
 
-    const pl = await client.paymentLink.create(payload);
-    return {
-      providerRequestId: pl.id || "",
-      providerOrderId: "",
-      paymentUrl: pl.short_url || "",
-      qrData: pl.short_url || "",
-      isPreviewMode: false,
-    };
+    try {
+      const pl = await client.paymentLink.create(payload);
+      return {
+        providerRequestId: pl.id || "",
+        providerOrderId: "",
+        paymentUrl: pl.short_url || "",
+        qrData: pl.short_url || "",
+        isPreviewMode: false,
+      };
+    } catch (err) {
+      const msg = err?.error?.description || err?.message || "Razorpay payment link creation failed";
+      const wrapped = new Error(msg);
+      wrapped.statusCode = err?.statusCode || 400;
+      throw wrapped;
+    }
   }
 
   async createDynamicQR(params) {
