@@ -12,7 +12,7 @@ interface TopbarProps {
 const QUICK_PAGES = [
   { label: "Dashboard", path: "/admin", keywords: "dashboard home overview" },
   { label: "Bookings", path: "/admin/bookings", keywords: "bookings travellers reservations" },
-  { label: "Booking Requests", path: "/admin/booking-requests", keywords: "requests cancellations reschedules refunds" },
+  { label: "Refunds & Requests", path: "/admin/booking-requests", keywords: "requests cancellations reschedules refunds" },
   { label: "Trips", path: "/admin/trips", keywords: "trips departures slots" },
   { label: "Customers", path: "/admin/customers", keywords: "customers users travellers" },
   { label: "Invoices", path: "/admin/invoices", keywords: "invoices billing pdf" },
@@ -524,7 +524,7 @@ export const Topbar: React.FC<TopbarProps> = ({ onToggleSidebar }) => {
             type="button"
             className="admin-topbar-icon-btn"
             aria-label="Notifications"
-            title="Booking Requests & Refund Alerts"
+            title="Refunds, Cancellations & Reschedule Alerts"
             onClick={() => setNotifOpen(!notifOpen)}
           >
             <Bell size={18} />

@@ -1487,6 +1487,8 @@ module.exports = function adminOperationsRoutes({ authMiddleware, adminMiddlewar
           payout.balance = Math.max(0, totalPayable - (payout.amountPaid || 0));
           if (payout.balance <= 0 && payout.amountPaid > 0) {
             payout.status = "Settled";
+          } else if (payout.balance > 0 && payout.status === "Settled") {
+            payout.status = "Approved";
           }
           await payout.save();
         }

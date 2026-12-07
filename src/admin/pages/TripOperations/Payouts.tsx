@@ -45,6 +45,7 @@ interface PayoutItem {
   captainPhone: string;
   captainRole: string;
   bankDetails?: {
+    accountHolderName?: string;
     accountNumber?: string;
     ifsc?: string;
     bankName?: string;
@@ -107,6 +108,7 @@ interface CaptainPayoutGroup {
   captainPhone: string;
   captainAvatar?: string;
   bankDetails?: {
+    accountHolderName?: string;
     accountNumber?: string;
     ifsc?: string;
     bankName?: string;
@@ -1138,6 +1140,15 @@ export const CaptainPayouts: React.FC = () => {
                         UPI: <strong>{activeCaptainGroup.bankDetails.upiId}</strong>
                       </span>
                     )}
+
+                    {activeCaptainGroup.bankDetails?.accountNumber && (
+                      <span className="px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200 font-mono text-xs">
+                        {activeCaptainGroup.bankDetails.bankName ? `${activeCaptainGroup.bankDetails.bankName} • ` : ""}
+                        A/C: <strong>{activeCaptainGroup.bankDetails.accountNumber}</strong>
+                        {activeCaptainGroup.bankDetails.ifsc ? ` • IFSC: ${activeCaptainGroup.bankDetails.ifsc}` : ""}
+                        {activeCaptainGroup.bankDetails.accountHolderName ? ` (${activeCaptainGroup.bankDetails.accountHolderName})` : ""}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1281,15 +1292,27 @@ export const CaptainPayouts: React.FC = () => {
                               <FileCheck className="w-3.5 h-3.5" />
                               <span>Review & Approve</span>
                             </button>
-                          ) : pay.status === "Approved" ? (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenSettle(pay)}
-                              className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-2xs transition-colors"
-                            >
-                              <Building2 className="w-3.5 h-3.5" />
-                              <span>Settle Payout</span>
-                            </button>
+                          ) : pay.status === "Approved" || pay.remainingBalance > 0 ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenSettle(pay)}
+                                className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-2xs transition-colors"
+                              >
+                                <Building2 className="w-3.5 h-3.5" />
+                                <span>{pay.amountPaid > 0 ? "Settle Balance" : "Settle Payout"}</span>
+                              </button>
+                              {pay.amountPaid > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setViewingReceipt(pay)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 text-xs font-medium shadow-2xs transition-colors"
+                                >
+                                  <Eye className="w-3.5 h-3.5 text-gray-500" />
+                                  <span>Receipt</span>
+                                </button>
+                              )}
+                            </>
                           ) : (
                             <button
                               type="button"
@@ -1520,12 +1543,23 @@ export const CaptainPayouts: React.FC = () => {
                             </span>
                           </div>
 
-                          {grp.bankDetails?.upiId && (
-                            <span className="px-2 py-1 rounded-lg bg-emerald-50/70 border border-emerald-200/70 font-mono text-[11px] font-semibold text-emerald-900 shadow-2xs shrink-0 flex items-center gap-1">
-                              <span className="text-[9px] uppercase tracking-wider text-emerald-700 font-bold">UPI</span>
-                              <span className="truncate max-w-[130px]">{grp.bankDetails.upiId}</span>
-                            </span>
-                          )}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {grp.bankDetails?.upiId && (
+                              <span className="px-2 py-1 rounded-lg bg-emerald-50/70 border border-emerald-200/70 font-mono text-[11px] font-semibold text-emerald-900 shadow-2xs shrink-0 flex items-center gap-1">
+                                <span className="text-[9px] uppercase tracking-wider text-emerald-700 font-bold">UPI</span>
+                                <span className="truncate max-w-[130px]">{grp.bankDetails.upiId}</span>
+                              </span>
+                            )}
+                            {grp.bankDetails?.accountNumber && (
+                              <span className="px-2 py-1 rounded-lg bg-blue-50/70 border border-blue-200/70 font-mono text-[11px] font-semibold text-blue-900 shadow-2xs shrink-0 flex items-center gap-1">
+                                <span className="text-[9px] uppercase tracking-wider text-blue-700 font-bold">Bank</span>
+                                <span className="truncate max-w-[160px]">
+                                  {grp.bankDetails.accountNumber}
+                                  {grp.bankDetails.ifsc ? ` • ${grp.bankDetails.ifsc}` : ""}
+                                </span>
+                              </span>
+                            )}
+                          </div>
                         </div>
 
                         {/* Micro-breakdown of financial components */}
@@ -2260,12 +2294,19 @@ export const CaptainPayouts: React.FC = () => {
                     <span style={{ fontSize: "11px", fontWeight: 700, color: "#64748b", textTransform: "uppercase", display: "block" }}>
                       Disbursement Channel
                     </span>
-                    <span style={{ fontFamily: "monospace", fontWeight: 700, fontSize: "12.5px", color: "#0f172a" }}>
-                      {reviewingPayout.bankDetails?.upiId
-                        ? `UPI: ${reviewingPayout.bankDetails.upiId}`
-                        : reviewingPayout.bankDetails?.accountNumber
-                        ? `A/C: ${reviewingPayout.bankDetails.accountNumber} (${reviewingPayout.bankDetails.ifsc || ""})`
-                        : "UPI / Bank Transfer (Direct Settlement)"}
+                    <span style={{ fontFamily: "monospace", fontWeight: 700, fontSize: "12px", color: "#0f172a" }}>
+                      {(() => {
+                        const parts: string[] = [];
+                        if (reviewingPayout.bankDetails?.upiId) {
+                          parts.push(`UPI: ${reviewingPayout.bankDetails.upiId}`);
+                        }
+                        if (reviewingPayout.bankDetails?.accountNumber) {
+                          parts.push(
+                            `A/C: ${reviewingPayout.bankDetails.accountNumber}${reviewingPayout.bankDetails.ifsc ? ` (${reviewingPayout.bankDetails.ifsc})` : ""}`
+                          );
+                        }
+                        return parts.length > 0 ? parts.join(" • ") : "UPI / Bank Transfer (Direct Settlement)";
+                      })()}
                     </span>
                   </div>
                 </div>
@@ -2727,22 +2768,41 @@ export const CaptainPayouts: React.FC = () => {
                     >
                       Transaction Reference / UTR Number *
                     </label>
-                    {settlingPayout.bankDetails?.upiId && (
-                      <span
-                        style={{
-                          fontFamily: "monospace",
-                          fontSize: "11px",
-                          fontWeight: 700,
-                          color: "#166534",
-                          background: "#dcfce7",
-                          padding: "2px 8px",
-                          borderRadius: "6px",
-                          border: "1px solid #bbf7d0",
-                        }}
-                      >
-                        UPI: {settlingPayout.bankDetails.upiId}
-                      </span>
-                    )}
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", justifyContent: "flex-end" }}>
+                      {settlingPayout.bankDetails?.upiId && (
+                        <span
+                          style={{
+                            fontFamily: "monospace",
+                            fontSize: "11px",
+                            fontWeight: 700,
+                            color: "#166534",
+                            background: "#dcfce7",
+                            padding: "2px 8px",
+                            borderRadius: "6px",
+                            border: "1px solid #bbf7d0",
+                          }}
+                        >
+                          UPI: {settlingPayout.bankDetails.upiId}
+                        </span>
+                      )}
+                      {settlingPayout.bankDetails?.accountNumber && (
+                        <span
+                          style={{
+                            fontFamily: "monospace",
+                            fontSize: "11px",
+                            fontWeight: 700,
+                            color: "#1e40af",
+                            background: "#eff6ff",
+                            padding: "2px 8px",
+                            borderRadius: "6px",
+                            border: "1px solid #bfdbfe",
+                          }}
+                        >
+                          A/C: {settlingPayout.bankDetails.accountNumber}
+                          {settlingPayout.bankDetails.ifsc ? ` • ${settlingPayout.bankDetails.ifsc}` : ""}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div style={{ position: "relative" }}>
                     <div

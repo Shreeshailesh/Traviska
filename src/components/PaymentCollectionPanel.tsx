@@ -211,15 +211,13 @@ export default function PaymentCollectionPanel({ bookingId, onUpdated }: Props) 
         <div>
           <strong>
             {summary.iciciConfigured
-              ? "ICICI Bank Gateway Connected"
-              : "ICICI Bank Gateway Disabled (Awaiting Verified API Docs & Credentials)"}
+              ? "Razorpay Payment Gateway Connected"
+              : "Razorpay Payment Gateway Not Configured"}
           </strong>
           <div style={{ fontSize: "11.5px", marginTop: "2px" }}>
             {summary.iciciConfigured
-              ? "Live ICICI payment links and dynamic UPI QR generation are active."
-              : summary.previewAllowed
-              ? "Live ICICI calls are blocked. Local Preview Mode is available for UI & workflow testing only."
-              : "Live ICICI payment requests remain disabled in production until merchant credentials are configured."}
+              ? "Live Razorpay payment links and dynamic UPI QR generation are active."
+              : "Configure RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET on the backend to enable live payment links."}
           </div>
         </div>
       </div>

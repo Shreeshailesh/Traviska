@@ -223,7 +223,7 @@ export default function PaymentsPage() {
             <span>Payment Collection &amp; Links</span>
           </h1>
           <p className="pay-subtitle">
-            Track ICICI Payment Links, Dynamic UPI QRs, partial/full balances, and notification delivery.
+            Track Razorpay Payment Links, Dynamic UPI QRs, partial/full balances, and notification delivery.
           </p>
         </div>
         <button type="button" className="admin-btn admin-btn-secondary pay-refresh-btn" onClick={fetchRequests}>
@@ -232,19 +232,19 @@ export default function PaymentsPage() {
         </button>
       </div>
 
-      {/* ICICI Provider Status */}
+      {/* Payment Gateway Provider Status */}
       <div className={`pay-banner ${iciciConfigured ? "connected" : "disabled"}`}>
         <ShieldAlert size={18} style={{ flexShrink: 0, marginTop: "1px" }} />
         <div>
           <strong>
             {iciciConfigured
-              ? "ICICI Bank Gateway Active"
-              : "ICICI Bank Gateway Disabled — Awaiting Merchant API Documentation & Credentials"}
+              ? "Razorpay Payment Gateway Connected"
+              : "Razorpay Payment Gateway Not Configured"}
           </strong>
           <div className="pay-banner-sub">
             {iciciConfigured
-              ? "Webhook signature verification and live links enabled."
-              : "No live ICICI API calls are made. Request expiry & transaction states remain cleanly separated."}
+              ? "Live Razorpay payment links, UPI checkout, refunds, and webhook verification are active."
+              : "Configure RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in server environment variables to activate live links."}
           </div>
         </div>
       </div>

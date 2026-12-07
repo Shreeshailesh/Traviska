@@ -8,7 +8,14 @@ const PaymentEvent = require("../models/PaymentEvent");
 const {
   getGatewayAdapter,
   isIciciGatewayConfigured,
+  isRazorpayGatewayConfigured,
 } = require("../services/paymentGatewayAdapter");
+
+function isActiveGatewayConfigured() {
+  const activeProvider = (process.env.PAYMENT_GATEWAY_PROVIDER || "razorpay").trim();
+  if (activeProvider === "razorpay") return isRazorpayGatewayConfigured();
+  return isIciciGatewayConfigured();
+}
 const {
   computeBookingFinancials,
   createPaymentRequestForBooking,
@@ -107,9 +114,13 @@ module.exports = function paymentCollectionRoutes({ authMiddleware, adminMiddlew
         })
       );
 
+      const activeProvider = (process.env.PAYMENT_GATEWAY_PROVIDER || "razorpay").trim();
+      const gatewayConfigured = isActiveGatewayConfigured();
       return res.json({
         success: true,
-        iciciConfigured: isIciciGatewayConfigured(),
+        activeProvider,
+        gatewayConfigured,
+        iciciConfigured: gatewayConfigured,
         previewAllowed: process.env.NODE_ENV !== "production",
         requests: enriched,
       });
@@ -172,9 +183,13 @@ module.exports = function paymentCollectionRoutes({ authMiddleware, adminMiddlew
         PaymentRequest.find({ bookingId: booking._id }).sort({ createdAt: -1 }).select("-publicAccessTokenHash").lean(),
         PaymentEvent.find({ bookingId: booking._id }).sort({ createdAt: -1 }).lean(),
       ]);
+      const activeProvider = (process.env.PAYMENT_GATEWAY_PROVIDER || "razorpay").trim();
+      const gatewayConfigured = isActiveGatewayConfigured();
       return res.json({
         success: true,
-        iciciConfigured: isIciciGatewayConfigured(),
+        activeProvider,
+        gatewayConfigured,
+        iciciConfigured: gatewayConfigured,
         previewAllowed: process.env.NODE_ENV !== "production",
         booking: {
           _id: booking._id,

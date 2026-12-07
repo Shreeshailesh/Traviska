@@ -95,7 +95,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = true, onClose }) => {
           onClick={onClose}
         >
           <CalendarCheck size={18} />
-          <span>Booking Requests</span>
+          <span>Refunds &amp; Requests</span>
         </Link>
 
         <Link

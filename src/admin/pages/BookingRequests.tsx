@@ -144,7 +144,7 @@ export default function BookingRequests() {
     <div style={{ padding: "24px", maxWidth: "1200px", margin: "0 auto" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px", flexWrap: "wrap", gap: "12px" }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: "24px", fontWeight: 700, color: "#0e3820" }}>Booking Requests &amp; Refunds</h1>
+          <h1 style={{ margin: 0, fontSize: "24px", fontWeight: 700, color: "#0e3820" }}>Cancellations, Reschedules &amp; Refunds</h1>
           <p style={{ margin: "4px 0 0", color: "#64748b", fontSize: "13.5px" }}>
             Track customer cancellations, reschedule requests, company proposals, manual refunds, and failed notifications.
           </p>
