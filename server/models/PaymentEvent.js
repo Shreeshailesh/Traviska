@@ -35,15 +35,43 @@ const paymentEventSchema = new mongoose.Schema(
       default: null,
       index: true,
     },
+    paymentRequestId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "PaymentRequest",
+      default: null,
+      index: true,
+    },
     provider: {
       type: String,
       default: "simulator",
+    },
+    merchantAccountRef: {
+      type: String,
+      default: "",
+    },
+    providerRequestId: {
+      type: String,
+      default: "",
     },
     providerOrderId: {
       type: String,
       default: "",
     },
     providerPaymentId: {
+      type: String,
+      default: "",
+      index: true,
+    },
+    bankUtr: {
+      type: String,
+      default: "",
+      index: true,
+    },
+    settlementStatus: {
+      type: String,
+      default: "",
+    },
+    settlementReference: {
       type: String,
       default: "",
     },
@@ -71,12 +99,21 @@ const paymentEventSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ["pending", "succeeded", "failed", "refunded", "partially_refunded"],
+      enum: ["pending", "processing", "succeeded", "failed", "refunded", "partially_refunded", "reconciliation_required"],
       required: true,
     },
     verified: {
       type: Boolean,
       default: false,
+    },
+    refundedAmountPaise: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    refundEligibility: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
     },
     notes: {
       type: String,

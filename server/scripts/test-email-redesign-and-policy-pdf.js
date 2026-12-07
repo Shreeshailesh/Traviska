@@ -22,12 +22,12 @@ async function runTests() {
   const previewDir = "/tmp/traviska-email-previews";
   fs.mkdirSync(previewDir, { recursive: true });
 
-  await test("1. Policy PDF generates valid A4 PDF with DRAFT legal-review marking", async () => {
-    const buf = await generatePolicyPdfBuffer({ policyVersion: "2026-11-v1" });
+  await test("1. Policy PDF generates valid A4 PDF with approved policy filename", async () => {
+    const buf = await generatePolicyPdfBuffer({ policyVersion: "2026-11-v2" });
     assert.ok(Buffer.isBuffer(buf) && buf.length > 5000, "Policy PDF must be valid buffer > 5 KB");
     assert.strictEqual(buf.slice(0, 5).toString("utf8"), "%PDF-");
-    const fileName = getPolicyAttachmentFilename("2026-11-v1");
-    assert.ok(fileName.includes("DRAFT"), "Filename marks DRAFT while PENDING_LEGAL_REVIEW");
+    const fileName = getPolicyAttachmentFilename("2026-11-v2");
+    assert.ok(fileName.includes("Traviska-Cancellation-Refund-Policy"), "Approved policy uses final filename");
     fs.writeFileSync(path.join(previewDir, fileName), buf);
   });
 

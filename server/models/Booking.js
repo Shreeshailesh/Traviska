@@ -91,7 +91,7 @@ salesRepId: {
 
 paymentMethod: {
   type: String,
-  enum: ["Razorpay", "UPI", "Bank Transfer", "Cash"],
+  enum: ["Razorpay", "UPI", "Bank Transfer", "Cash", "ICICI Payment Link", "ICICI Dynamic QR"],
   default: "Razorpay",
 },
 
@@ -123,6 +123,47 @@ paymentReferenceKey: {
   enum: ["Pending", "Paid", "Failed"],
   default: "Pending",
 },
+
+  paidAmount: {
+    type: Number,
+    default: 0,
+  },
+
+  outstandingAmount: {
+    type: Number,
+    default: null,
+  },
+
+  bookingPaymentState: {
+    type: String,
+    enum: ["Unpaid", "Partially Paid", "Fully Paid", "Refunded", "Partially Refunded"],
+    default: "Unpaid",
+  },
+
+  paymentPlan: {
+    type: String,
+    enum: ["Full", "Partial"],
+    default: "Full",
+  },
+
+  captainCollection: {
+    collected: { type: Boolean, default: false },
+    collectedByCaptainId: { type: mongoose.Schema.Types.ObjectId, ref: "Captain", default: null },
+    collectedByCaptainName: { type: String, default: "" },
+    collectedAmount: { type: Number, default: 0 },
+    collectionMode: { type: String, enum: ["Cash", "Captain UPI", "Admin Cash", "Admin UPI", ""], default: "" },
+    note: { type: String, default: "" },
+    collectedAt: { type: Date, default: null },
+    remittedToCompany: { type: Boolean, default: false },
+    remittedAt: { type: Date, default: null },
+    remittedReference: { type: String, default: "" },
+    remittedByAdmin: { type: String, default: "" },
+  },
+
+  seatHoldExpiresAt: {
+    type: Date,
+    default: null,
+  },
  
   status: {
     type: String,
@@ -286,6 +327,22 @@ paymentReferenceKey: {
 
   whatsappOptInSource: {
     type: String,
+    default: "",
+  },
+
+  policyAcceptedAt: {
+    type: Date,
+    default: null,
+  },
+
+  acceptedPolicies: {
+    type: Boolean,
+    default: false,
+  },
+
+  tripCategory: {
+    type: String,
+    enum: ["weekend", "extended", "customised", ""],
     default: "",
   },
 

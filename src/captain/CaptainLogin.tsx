@@ -1,34 +1,25 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowRight, ShieldCheck, CheckCircle2, AlertCircle, Loader2 } from "lucide-react";
-import { RecaptchaVerifier, signInWithPhoneNumber, type ConfirmationResult } from "firebase/auth";
-import { auth } from "../firebase";
 import { API_BASE_URL } from "../api";
 import { useCaptainAuth } from "./CaptainAuthContext";
 
 export const CaptainLogin: React.FC = () => {
   const navigate = useNavigate();
-  const { login } = useCaptainAuth();
+  const { token, login } = useCaptainAuth();
 
-  const [authMethod, setAuthMethod] = useState<"whatsapp" | "firebase">("whatsapp");
   const [phone, setPhone] = useState("");
   const [otpSent, setOtpSent] = useState(false);
   const [otp, setOtp] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [confirmationResult, setConfirmationResult] = useState<ConfirmationResult | null>(null);
 
-  const getRecaptchaVerifier = () => {
-    if ((window as any).recaptchaVerifier) {
-      try {
-        (window as any).recaptchaVerifier.clear();
-      } catch (e) {}
+  // Stay logged in: redirect straight to Captain Portal if already authenticated
+  useEffect(() => {
+    if (token || localStorage.getItem("captainToken")) {
+      navigate("/captain/trips", { replace: true });
     }
-    (window as any).recaptchaVerifier = new RecaptchaVerifier(auth, "recaptcha-container", {
-      size: "invisible",
-    });
-    return (window as any).recaptchaVerifier;
-  };
+  }, [token, navigate]);
 
   const handleSendOtp = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,46 +32,20 @@ export const CaptainLogin: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      if (authMethod === "whatsapp") {
-        const res = await fetch(`${API_BASE_URL}/captain/whatsapp/send-otp`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ phone: cleanPhone }),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.success) {
-          setError(data.message || "Failed to send WhatsApp OTP.");
-          return;
-        }
-        setOtpSent(true);
-        return;
-      }
-
-      // 1. Pre-validate captain status on server before sending SMS
-      const res = await fetch(`${API_BASE_URL}/captain/send-otp`, {
+      const res = await fetch(`${API_BASE_URL}/captain/whatsapp/send-otp`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ phone: cleanPhone }),
       });
       const data = await res.json();
-      if (!data.success) {
-        setError(data.message || "Captain account not registered or currently inactive.");
-        setLoading(false);
+      if (!res.ok || !data.success) {
+        setError(data.message || "Failed to send WhatsApp OTP.");
         return;
       }
-
-      // 2. Trigger Firebase Phone Auth SMS
-      const formattedPhone = cleanPhone.startsWith("91") && cleanPhone.length === 12
-        ? `+${cleanPhone}`
-        : `+91${cleanPhone.slice(-10)}`;
-
-      const appVerifier = getRecaptchaVerifier();
-      const confirmation = await signInWithPhoneNumber(auth, formattedPhone, appVerifier);
-      setConfirmationResult(confirmation);
       setOtpSent(true);
     } catch (err: any) {
-      console.error("Send OTP error:", err);
-      setError(err?.message || "Failed to send verification code. Please verify your phone number.");
+      console.error("Send WhatsApp OTP error:", err);
+      setError(err?.message || "Failed to send WhatsApp verification code. Please verify your phone number.");
     } finally {
       setLoading(false);
     }
@@ -88,10 +53,6 @@ export const CaptainLogin: React.FC = () => {
 
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (authMethod === "firebase" && !confirmationResult) {
-      setError("Please request an OTP first");
-      return;
-    }
     if (!otp || otp.trim().length !== 6) {
       setError("Please enter the 6-digit OTP code");
       return;
@@ -101,43 +62,21 @@ export const CaptainLogin: React.FC = () => {
     setError(null);
 
     try {
-      if (authMethod === "whatsapp") {
-        const res = await fetch(`${API_BASE_URL}/captain/whatsapp/verify-otp`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ phone: phone.replace(/\D/g, ""), otp: otp.trim() }),
-        });
-        const data = await res.json();
-        if (data.success && data.token) {
-          login(data.token, data.captain);
-          navigate("/captain/trips");
-        } else {
-          setError(data.message || "Invalid or expired WhatsApp OTP.");
-        }
-        return;
-      }
-
-      // 1. Confirm verification code with Firebase Auth
-      const userCredential = await confirmationResult!.confirm(otp.trim());
-      const idToken = await userCredential.user.getIdToken(true);
-
-      // 2. Exchange Firebase Admin ID token with backend
-      const res = await fetch(`${API_BASE_URL}/captain/login`, {
+      const res = await fetch(`${API_BASE_URL}/captain/whatsapp/verify-otp`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken }),
+        body: JSON.stringify({ phone: phone.replace(/\D/g, ""), otp: otp.trim() }),
       });
       const data = await res.json();
-
       if (data.success && data.token) {
         login(data.token, data.captain);
-        navigate("/captain/trips");
+        navigate("/captain/trips", { replace: true });
       } else {
-        setError(data.message || "Captain authentication failed on server.");
+        setError(data.message || "Invalid or expired WhatsApp OTP.");
       }
     } catch (err: any) {
-      console.error("Firebase verify OTP error:", err);
-      setError(err?.message || "Invalid or expired OTP code.");
+      console.error("WhatsApp verify OTP error:", err);
+      setError(err?.message || "Invalid or expired WhatsApp OTP code.");
     } finally {
       setLoading(false);
     }
@@ -249,63 +188,10 @@ export const CaptainLogin: React.FC = () => {
             </h2>
             <p style={{ fontSize: "13px", color: "#64748b", margin: "4px 0 0 0" }}>
               {!otpSent
-                ? "Enter your registered mobile number for secure OTP authentication."
-                : `Enter the 6-digit ${authMethod === "whatsapp" ? "WhatsApp" : "SMS"} OTP sent to +91 ${phone}`}
+                ? "Enter your registered mobile number to receive a WhatsApp OTP."
+                : `Enter the 6-digit WhatsApp OTP sent to +91 ${phone}`}
             </p>
           </div>
-
-          {!otpSent && (
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "1fr 1fr",
-                gap: "6px",
-                background: "#f1f5f9",
-                padding: "4px",
-                borderRadius: "10px",
-                marginBottom: "18px",
-              }}
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMethod("whatsapp");
-                  setError(null);
-                }}
-                style={{
-                  padding: "8px 10px",
-                  borderRadius: "8px",
-                  border: "none",
-                  background: authMethod === "whatsapp" ? "#0e3820" : "transparent",
-                  color: authMethod === "whatsapp" ? "#ffffff" : "#475569",
-                  fontSize: "12px",
-                  fontWeight: 700,
-                  cursor: "pointer",
-                }}
-              >
-                WhatsApp OTP
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMethod("firebase");
-                  setError(null);
-                }}
-                style={{
-                  padding: "8px 10px",
-                  borderRadius: "8px",
-                  border: "none",
-                  background: authMethod === "firebase" ? "#0e3820" : "transparent",
-                  color: authMethod === "firebase" ? "#ffffff" : "#475569",
-                  fontSize: "12px",
-                  fontWeight: 700,
-                  cursor: "pointer",
-                }}
-              >
-                SMS OTP
-              </button>
-            </div>
-          )}
 
           {error && (
             <div
@@ -451,7 +337,7 @@ export const CaptainLogin: React.FC = () => {
                   }}
                 />
                 <div style={{ textAlign: "center", fontSize: "11px", color: "#64748b", marginTop: "6px", fontWeight: 500 }}>
-                  Enter the 6-digit SMS verification code sent to +91 {phone}
+                  Enter the 6-digit WhatsApp verification code sent to +91 {phone}
                 </div>
               </div>
 
@@ -507,8 +393,6 @@ export const CaptainLogin: React.FC = () => {
               </button>
             </form>
           )}
-
-          <div id="recaptcha-container"></div>
 
           <div
             style={{

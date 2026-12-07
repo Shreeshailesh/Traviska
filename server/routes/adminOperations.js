@@ -870,7 +870,7 @@ module.exports = function adminOperationsRoutes({ authMiddleware, adminMiddlewar
 
   router.post("/admin/operations/assignments", authMiddleware, adminMiddleware, async (req, res) => {
     try {
-      const { slotId, captainId, role, notes, captainFee, advancePaid, confirmReassign } = req.body;
+      const { slotId, captainId, role, notes, captainFee, advancePaid, confirmReassign, rating } = req.body;
       if (!slotId || !captainId) {
         return res.status(400).json({ success: false, message: "Slot ID and Captain ID are required" });
       }
@@ -986,6 +986,12 @@ module.exports = function adminOperationsRoutes({ authMiddleware, adminMiddlewar
       }
 
       // 4. Save assignment for this captain & departure slot
+      if (rating !== undefined && rating !== null && rating !== "" && !isNaN(Number(rating))) {
+        const clampedRating = Math.min(5, Math.max(0, Number(rating)));
+        captain.rating = clampedRating;
+        await captain.save();
+      }
+
       const fee = Number(captainFee) > 0 ? Number(captainFee) : (captain.defaultTripFee || 5000);
       const adv = Number(advancePaid) >= 0 ? Number(advancePaid) : 0;
 
@@ -1035,10 +1041,43 @@ module.exports = function adminOperationsRoutes({ authMiddleware, adminMiddlewar
         assignedCaptains: sortedCaptainsList,
       });
 
+      // Notify assigned captain via WhatsApp (single message matching exact state):
+      // - If slot.whatsappGroupLink already exists -> traviska_captain_assigned_group_v1
+      // - Otherwise -> traviska_captain_assigned_v1
+      let waCapRes = null;
+      try {
+        const { sendCaptainAssignmentOrGroupWhatsApp } = require("../services/whatsappService");
+        const depDateStr = slot.date
+          ? new Date(slot.date).toLocaleDateString("en-IN", {
+              day: "2-digit",
+              month: "short",
+              year: "numeric",
+            })
+          : "Upcoming Departure";
+        const tripTitleStr = slot.trip?.title || "Traviska Trip";
+        const existingGroupLink = (slot.whatsappGroupLink || "").trim();
+        waCapRes = await sendCaptainAssignmentOrGroupWhatsApp({
+          phone: captain.phone,
+          captainName: captain.name,
+          tripTitle: tripTitleStr,
+          departureDate: depDateStr,
+          groupLink: existingGroupLink,
+          mode: existingGroupLink ? "assigned_with_group" : "assigned",
+        });
+        if (waCapRes?.status !== "API Accepted") {
+          console.warn(
+            `Captain assignment WhatsApp (${captain.name} / ${captain.phone}) -> ${waCapRes?.status}: ${waCapRes?.error || waCapRes?.reason || ""}`
+          );
+        }
+      } catch (waErr) {
+        console.warn("Captain assignment WhatsApp warning:", waErr.message);
+      }
+
       res.json({
         success: true,
         message: `Captain ${captain.name} assigned as ${targetRole} successfully`,
         assignment,
+        whatsappResult: waCapRes,
         role: targetRole,
         captain: {
           _id: captain._id,
@@ -1236,18 +1275,29 @@ module.exports = function adminOperationsRoutes({ authMiddleware, adminMiddlewar
       const { slotId } = req.params;
       const { photoDriveLink, billDriveLink, whatsappGroupLink } = req.body;
 
-      const updatedSlot = await TripSlot.findByIdAndUpdate(
-        slotId,
-        {
-          photoDriveLink: (photoDriveLink || "").trim(),
-          billDriveLink: (billDriveLink || "").trim(),
-          whatsappGroupLink: (whatsappGroupLink || "").trim(),
-        },
-        { new: true }
-      ).populate("trip");
-
-      if (!updatedSlot) {
+      const existingSlot = await TripSlot.findById(slotId).select("whatsappGroupLink");
+      if (!existingSlot) {
         return res.status(404).json({ success: false, message: "Departure slot not found" });
+      }
+
+      const prevGroupLink = (existingSlot.whatsappGroupLink || "").trim();
+      const updateFields = {};
+      if (photoDriveLink !== undefined) updateFields.photoDriveLink = (photoDriveLink || "").trim();
+      if (billDriveLink !== undefined) updateFields.billDriveLink = (billDriveLink || "").trim();
+      if (whatsappGroupLink !== undefined) updateFields.whatsappGroupLink = (whatsappGroupLink || "").trim();
+
+      const updatedSlot = await TripSlot.findByIdAndUpdate(slotId, updateFields, {
+        new: true,
+      }).populate("trip");
+
+      const newGroupLink = (updatedSlot?.whatsappGroupLink || "").trim();
+      if (whatsappGroupLink !== undefined && newGroupLink && newGroupLink !== prevGroupLink) {
+        try {
+          const { notifySlotCaptainsGroupLink } = require("../services/whatsappService");
+          await notifySlotCaptainsGroupLink({ slotId: updatedSlot._id, groupLink: newGroupLink });
+        } catch (waErr) {
+          console.warn("Captain group link notify warning:", waErr.message);
+        }
       }
 
       res.json({
@@ -2371,6 +2421,78 @@ module.exports = function adminOperationsRoutes({ authMiddleware, adminMiddlewar
     } catch (err) {
       console.error("Settle payout error:", err);
       res.status(500).json({ success: false, message: err.message || "Failed to settle payout" });
+    }
+  });
+
+  // List customer partial-balance collections held by captains (Cash / Captain UPI)
+  router.get("/admin/operations/captain-collections", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const bookings = await Booking.find({
+        "captainCollection.collected": true,
+        "captainCollection.collectedByCaptainId": { $ne: null },
+      })
+        .sort({ "captainCollection.collectedAt": -1, updatedAt: -1 })
+        .lean();
+
+      let pendingFromCaptains = 0;
+      let receivedFromCaptains = 0;
+
+      const collections = bookings.map((b) => {
+        const amt = Number(b.captainCollection?.collectedAmount || 0);
+        const remitted = Boolean(b.captainCollection?.remittedToCompany);
+        if (remitted) receivedFromCaptains += amt;
+        else pendingFromCaptains += amt;
+
+        return {
+          bookingId: b._id,
+          bookingCode: b.bookingCode || "",
+          customerName: b.name || "Traveller",
+          tripTitle: b.trip?.title || "Expedition",
+          captainId: b.captainCollection?.collectedByCaptainId || null,
+          captainName: b.captainCollection?.collectedByCaptainName || "Captain",
+          collectedAmount: amt,
+          collectionMode: b.captainCollection?.collectionMode || "Cash",
+          collectedAt: b.captainCollection?.collectedAt || b.updatedAt,
+          remittedToCompany: remitted,
+          remittedAt: b.captainCollection?.remittedAt || null,
+          remittedReference: b.captainCollection?.remittedReference || "",
+        };
+      });
+
+      res.json({
+        success: true,
+        summary: { pendingFromCaptains, receivedFromCaptains },
+        collections,
+      });
+    } catch (err) {
+      console.error("Fetch captain collections error:", err);
+      res.status(500).json({ success: false, message: "Failed to load captain collections" });
+    }
+  });
+
+  // Mark captain-collected customer balance as received by the company
+  router.post("/admin/operations/captain-collections/:bookingId/mark-received", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { bookingId } = req.params;
+      const { reference } = req.body || {};
+      const booking = await Booking.findById(bookingId);
+      if (!booking || !booking.captainCollection?.collected) {
+        return res.status(404).json({ success: false, message: "Captain collection record not found" });
+      }
+      booking.captainCollection.remittedToCompany = true;
+      booking.captainCollection.remittedAt = new Date();
+      booking.captainCollection.remittedReference = String(reference || "").trim();
+      booking.captainCollection.remittedByAdmin = req.user?.email || "Admin";
+      await booking.save();
+
+      res.json({
+        success: true,
+        message: "Marked as received from captain.",
+        booking,
+      });
+    } catch (err) {
+      console.error("Mark captain collection received error:", err);
+      res.status(500).json({ success: false, message: "Failed to update captain remittance" });
     }
   });
 

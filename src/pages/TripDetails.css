@@ -5,10 +5,10 @@
 
 .trip-details-page-wrap {
   background-color: #faf7f0;
-  color: #1a2e1c;
+  color: #102a17;
   min-height: 100vh;
   overflow-x: hidden;
-  font-family: inherit;
+  font-family: "Manrope", "Outfit", system-ui, sans-serif;
 }
 
 /* Loading & Error Views */
@@ -55,6 +55,136 @@
   background: #1e592c;
 }
 
+.booking-widget-trust-note {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.trip-enquire-btn {
+  width: 100%;
+  margin-top: 10px;
+  padding: 11px 16px;
+  background: #eef6ea;
+  border: 1px solid #b9deb4;
+  border-radius: 14px;
+  color: #164321;
+  font-size: 13.5px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  font-family: inherit;
+}
+
+.trip-enquire-btn:hover {
+  background: #dfeed8;
+  border-color: #164321;
+}
+
+.trip-itinerary-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.trip-timeline-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 12px;
+  background: #f6faf3;
+  border: 1px solid #e2efe0;
+  border-radius: 12px;
+}
+
+.trip-timeline-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #164321;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.trip-timeline-body {
+  font-size: 14px;
+  color: #1e293b;
+  line-height: 1.5;
+}
+
+.trip-mobile-sticky-bar {
+  display: none;
+}
+
+@media (max-width: 960px) {
+  .trip-details-page-wrap {
+    padding-bottom: 84px;
+  }
+
+  .trip-mobile-sticky-bar {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 90;
+    background: #ffffff;
+    border-top: 1px solid #dce8d5;
+    box-shadow: 0 -8px 24px rgba(13, 43, 23, 0.12);
+    padding: 12px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .trip-mobile-price-col {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .trip-mobile-price-label {
+    font-size: 11.5px;
+    color: #64748b;
+    font-weight: 600;
+  }
+
+  .trip-mobile-price-total {
+    font-size: 20px;
+    font-weight: 900;
+    color: #164321;
+  }
+
+  .trip-mobile-book-btn {
+    background: #164321;
+    color: #ffffff;
+    border: none;
+    padding: 12px 22px;
+    border-radius: 12px;
+    font-size: 14.5px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+}
+
 /* ============================================================
    1. HERO BANNER (Image 2)
    ============================================================ */
@@ -62,10 +192,12 @@
 .trip-hero-banner {
   position: relative;
   width: 100%;
-  height: 470px;
+  height: 330px;
+  border-radius: 22px;
   overflow: hidden;
   display: flex;
   align-items: flex-end;
+  box-shadow: 0 12px 28px rgba(13, 43, 23, 0.1);
 }
 
 .trip-banner-bg {
@@ -81,9 +213,9 @@
   inset: 0;
   background: linear-gradient(
     180deg,
-    rgba(8, 20, 10, 0.5) 0%,
-    rgba(8, 20, 10, 0.25) 35%,
-    rgba(8, 20, 10, 0.82) 100%
+    rgba(8, 20, 10, 0.25) 0%,
+    rgba(8, 20, 10, 0.35) 40%,
+    rgba(8, 20, 10, 0.85) 100%
   );
   z-index: 1;
 }
@@ -92,13 +224,42 @@
   position: relative;
   z-index: 2;
   width: 100%;
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 100px 30px 92px;
+  padding: 26px 28px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 14px;
+}
+
+.trip-banner-duration {
+  font-size: 13.5px;
+  color: rgba(255, 255, 255, 0.88);
+  font-weight: 600;
+  margin-top: 4px;
+}
+
+.trip-content-subgrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  align-items: start;
+}
+
+.trip-subcol-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+@media (max-width: 960px) {
+  .trip-hero-banner {
+    height: 280px;
+    border-radius: 18px;
+  }
+  .trip-content-subgrid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .trip-back-pill {
@@ -160,15 +321,15 @@
 .trip-banner-starting-pill {
   display: inline-flex;
   align-items: center;
-  background: #164321;
-  border: 1.5px solid rgba(168, 224, 99, 0.45);
-  color: #ffffff;
-  padding: 8px 20px;
-  border-radius: 30px;
-  font-size: 15px;
-  font-weight: 700;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
-  letter-spacing: 0.2px;
+  background: #f4f8f0;
+  border: 1px solid #d2e4cb;
+  color: #164321;
+  padding: 8px 18px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 800;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2);
+  letter-spacing: 0.1px;
 }
 
 /* ============================================================
@@ -176,14 +337,14 @@
    ============================================================ */
 
 .trip-main-container {
-  max-width: 1200px;
-  margin: -15px auto 60px;
-  padding: 0 24px;
+  max-width: 1260px;
+  margin: 0 auto 60px;
+  padding: 110px 24px 0;
   position: relative;
   z-index: 5;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 380px;
-  gap: 32px;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 22px;
   align-items: start;
   box-sizing: border-box;
 }
@@ -192,11 +353,13 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 18px;
 }
 
 .trip-right-column {
   min-width: 0;
+  position: sticky;
+  top: 100px;
 }
 
 /* Standard White Card Box */
@@ -249,9 +412,9 @@
 /* 4-Specs Row (Duration, Seats, Difficulty, Category) */
 .trip-specs-row {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 14px;
-  padding-top: 20px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 18px;
   border-top: 1px solid #edf2e8;
 }
 
@@ -260,8 +423,15 @@
   align-items: center;
   gap: 8px;
   color: #1e293b;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
+  background: #f6faf3;
+  border: 1px solid #e4efe0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .spec-icon {
@@ -359,24 +529,33 @@
   background: #2e6224;
 }
 
-/* Trip Highlights (2x2 Green Feature Pills) */
+/* Trip Highlights (2x2 Sleek Green Feature Pills) */
 .highlights-pills-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
 }
 
 .highlight-pill {
   display: flex;
   align-items: center;
-  gap: 12px;
-  background: #f0f7ec;
-  border: 1px solid #daedd3;
-  padding: 14px 18px;
-  border-radius: 14px;
-  font-size: 14.5px;
+  gap: 8px;
+  background: #eef6ea;
+  border: 1px solid #d5e7ce;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 12.5px;
   font-weight: 700;
+  line-height: 1.25;
   color: #164321;
+  min-width: 0;
+}
+
+.highlight-pill-icon {
+  width: 16px;
+  height: 16px;
+  color: #164321;
+  flex-shrink: 0;
 }
 
 .highlight-pill-icon {
@@ -388,20 +567,25 @@
 .trip-tab-pills-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 20px;
+  gap: 4px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  border-bottom: 1px solid #e7eee3;
+  padding-bottom: 10px;
+  margin-bottom: 16px;
 }
 
 .trip-tab-btn {
   background: transparent;
   border: 1px solid transparent;
   color: #164321;
-  padding: 9px 20px;
-  border-radius: 30px;
-  font-size: 13.5px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: all 0.2s ease;
   font-family: inherit;
 }
@@ -952,7 +1136,13 @@
 @media (max-width: 960px) {
   .trip-main-container {
     grid-template-columns: 1fr;
-    margin-top: -10px;
+    margin: 0 auto 32px;
+    padding: 92px 16px 0;
+    gap: 18px;
+  }
+
+  .trip-right-column {
+    position: static;
   }
 
   .booking-widget-card {
@@ -960,12 +1150,12 @@
   }
 
   .trip-specs-row {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .moments-page {
     grid-template-columns: repeat(2, 1fr);
-    gap: 16px;
+    gap: 14px;
   }
 
   .moments-page .moment-photo-card:nth-child(3) {
@@ -975,53 +1165,134 @@
 
 @media (max-width: 640px) {
   .trip-hero-banner {
-    height: 380px;
+    height: 250px;
+    border-radius: 18px;
   }
 
   .trip-banner-inner {
-    padding: 85px 18px 75px;
+    padding: 18px;
+    gap: 10px;
+  }
+
+  .trip-banner-title {
+    font-size: 26px;
+  }
+
+  .trip-banner-starting-pill {
+    padding: 6px 14px;
+    font-size: 12.5px;
   }
 
   .trip-main-container {
-    padding: 0 16px;
-    gap: 20px;
+    padding: 86px 14px 0;
+    gap: 16px;
   }
 
   .trip-card-box {
-    padding: 20px 18px;
+    padding: 18px 16px;
     border-radius: 18px;
   }
 
   .trip-specs-row {
-    grid-template-columns: 1fr;
-    gap: 10px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .trip-spec-item {
+    font-size: 12px;
+    padding: 7px 9px;
   }
 
   .highlights-pills-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .highlight-pill {
+    padding: 10px 10px;
+    font-size: 12px;
+    gap: 7px;
+  }
+
+  .dates-selector-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .date-option-card {
+    padding: 12px;
+  }
+
+  .date-option-title {
+    font-size: 13px;
   }
 
   .booking-widget-card {
-    padding: 24px 20px;
-    border-radius: 20px;
+    padding: 20px 18px;
+    border-radius: 18px;
+  }
+
+  .booking-widget-title {
+    font-size: 19px;
+  }
+
+  .widget-price-value,
+  .widget-total-value {
+    font-size: 20px;
+  }
+
+  .trip-tab-btn {
+    padding: 6px 10px;
+    font-size: 11.5px;
+  }
+
+  .travel-policies-section {
+    padding: 28px 14px 36px;
+  }
+
+  .travel-policies-header {
+    margin-bottom: 20px;
+  }
+
+  .policies-title {
+    font-size: 24px;
   }
 
   .policy-card-top {
-    padding: 16px 18px;
+    padding: 14px 16px;
   }
 
   .policy-card-body {
-    padding: 0 18px 20px;
+    padding: 0 16px 16px;
+    font-size: 13.5px;
+  }
+
+  .moments-journey-section {
+    padding: 24px 14px 40px;
+  }
+
+  .moments-journey-header {
+    margin-bottom: 20px;
+  }
+
+  .moments-title {
+    font-size: 24px;
+  }
+
+  .moment-photo-card {
+    height: 190px;
+    border-radius: 14px;
   }
 
   .moments-carousel-wrap {
     gap: 8px;
+    margin-bottom: 18px;
   }
 
   .carousel-arrow {
-    width: 36px;
-    height: 36px;
-    font-size: 22px;
+    width: 34px;
+    height: 34px;
+    font-size: 20px;
   }
 
   .moments-page {

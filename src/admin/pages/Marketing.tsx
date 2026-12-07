@@ -37,6 +37,7 @@ interface Coupon {
   usageCount: number;
   usageLimit: number;
   isActive: boolean;
+  isHidden?: boolean;
   applicableTrips: string;
 }
 
@@ -70,6 +71,7 @@ export const MarketingPage: React.FC = () => {
     validUntil: "2026-12-31",
     usageLimit: 100,
     applicableTrips: "All Trips",
+    isHidden: false,
   });
 
   const getAuthHeader = () => {
@@ -154,6 +156,7 @@ export const MarketingPage: React.FC = () => {
           validUntil: newCoupon.validUntil,
           usageLimit: Number(newCoupon.usageLimit),
           applicableTrips: newCoupon.applicableTrips,
+          isHidden: Boolean(newCoupon.isHidden),
         },
         { headers: getAuthHeader() }
       );
@@ -169,6 +172,7 @@ export const MarketingPage: React.FC = () => {
           validUntil: "2026-12-31",
           usageLimit: 100,
           applicableTrips: "All Trips",
+          isHidden: false,
         });
       } else {
         alert(res.data.message || "Failed to create coupon");
@@ -600,23 +604,30 @@ export const MarketingPage: React.FC = () => {
 
                         {/* Status Toggle */}
                         <td className="px-5 py-4 text-center">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleActive(coupon.id)}
-                            className="inline-flex items-center gap-1.5 text-xs font-bold"
-                          >
-                            {coupon.isActive ? (
-                              <span className="inline-flex items-center gap-1 text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
-                                <ToggleRight className="w-4 h-4 text-emerald-600" />
-                                <span>Active</span>
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 text-gray-400 bg-gray-100 px-2.5 py-1 rounded-full border border-gray-200">
-                                <ToggleLeft className="w-4 h-4 text-gray-400" />
-                                <span>Disabled</span>
+                          <div className="inline-flex flex-col items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleActive(coupon.id)}
+                              className="inline-flex items-center gap-1.5 text-xs font-bold"
+                            >
+                              {coupon.isActive ? (
+                                <span className="inline-flex items-center gap-1 text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
+                                  <ToggleRight className="w-4 h-4 text-emerald-600" />
+                                  <span>Active</span>
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 text-gray-400 bg-gray-100 px-2.5 py-1 rounded-full border border-gray-200">
+                                  <ToggleLeft className="w-4 h-4 text-gray-400" />
+                                  <span>Disabled</span>
+                                </span>
+                              )}
+                            </button>
+                            {coupon.isHidden && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-purple-50 text-purple-700 border border-purple-200">
+                                Hidden / Private
                               </span>
                             )}
-                          </button>
+                          </div>
                         </td>
 
                         {/* Actions */}
@@ -923,6 +934,40 @@ export const MarketingPage: React.FC = () => {
               }}
             />
           </div>
+
+          <label
+            style={{
+              display: "flex",
+              alignItems: "flex-start",
+              gap: "10px",
+              padding: "10px 12px",
+              borderRadius: "10px",
+              border: "1px solid #e2e8f0",
+              backgroundColor: newCoupon.isHidden ? "#faf5ff" : "#f8fafc",
+              cursor: "pointer",
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={newCoupon.isHidden}
+              onChange={(e) => setNewCoupon({ ...newCoupon, isHidden: e.target.checked })}
+              style={{
+                marginTop: "2px",
+                width: "16px",
+                height: "16px",
+                accentColor: "#7e22ce",
+                cursor: "pointer",
+              }}
+            />
+            <div>
+              <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a" }}>
+                Invisible / Private Coupon
+              </div>
+              <div style={{ fontSize: "11px", color: "#64748b", marginTop: "2px" }}>
+                Hidden from "View Available Offers" on the user booking page. Customers can still apply this code manually (for Instagram, social media, or direct offers).
+              </div>
+            </div>
+          </label>
 
           <div
             style={{

@@ -122,13 +122,17 @@ export const CaptainFormModal: React.FC<CaptainFormModalProps> = ({
     }
 
     const fullPhone = `+91 ${cleanDigits.slice(0, 5)} ${cleanDigits.slice(5)}`;
-    const parsedRating = rating !== "" && !isNaN(Number(rating)) ? Number(rating) : isEdit ? (captain?.rating || 0) : 0;
+    const parsedRating = isEdit
+      ? rating !== "" && !isNaN(Number(rating))
+        ? Number(rating)
+        : captain?.rating || 0
+      : 0;
 
     const payload = {
       name: name.trim(),
       phone: fullPhone,
       email: email.trim(),
-      role,
+      role: isEdit ? role : "Main Captain",
       status,
       rating: parsedRating,
       specialities: specialities
@@ -473,7 +477,8 @@ export const CaptainFormModal: React.FC<CaptainFormModalProps> = ({
               </div>
             </div>
 
-            {/* Captain Hierarchy Rank & Role */}
+            {/* Captain Hierarchy Rank & Role (Edit only — set during trip assignment) */}
+            {isEdit && (
             <div>
               <label
                 style={{
@@ -522,6 +527,7 @@ export const CaptainFormModal: React.FC<CaptainFormModalProps> = ({
                 </select>
               </div>
             </div>
+            )}
 
             {/* Active Status */}
             <div>
@@ -578,7 +584,8 @@ export const CaptainFormModal: React.FC<CaptainFormModalProps> = ({
               </div>
             </div>
 
-            {/* Rating */}
+            {/* Rating (Edit only — set during trip assignment) */}
+            {isEdit && (
             <div>
               <label
                 style={{
@@ -607,7 +614,7 @@ export const CaptainFormModal: React.FC<CaptainFormModalProps> = ({
                   step="0.1"
                   min="0"
                   max="5"
-                  placeholder={isEdit ? "0.0 - 5.0" : "0.0 – 5.0 (Default 0.0)"}
+                  placeholder="0.0 - 5.0"
                   value={rating}
                   onChange={(e) => setRating(e.target.value)}
                   style={{
@@ -632,6 +639,7 @@ export const CaptainFormModal: React.FC<CaptainFormModalProps> = ({
                 />
               </div>
             </div>
+            )}
           </div>
 
           {/* Specialities (Full Width) */}

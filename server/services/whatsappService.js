@@ -116,7 +116,7 @@ function buildWhatsAppInvoiceMessage(invoice, secureLink) {
 
   const headline =
     status === "Partially Paid"
-      ? `Your advance payment has been received. Remaining balance: ${balanceDue}.`
+      ? `Your advance payment has been received. Remaining balance: ${balanceDue}. You can pay online via your Traviska account or directly to your Trip Captain before the trip starts.`
       : status === "Paid"
       ? "Your booking payment has been confirmed in full."
       : `Your booking payment status is: ${status}.`;
@@ -1188,6 +1188,45 @@ async function sendDepartureGroupLinkWhatsApp({
     };
   } catch (err) {
     const isPending = Number(err.code) === 132001 || /not exist|translation/i.test(err.message || "");
+    if (
+      isPending &&
+      process.env.NODE_ENV !== "production" &&
+      process.env.WHATSAPP_DEV_TEXT_FALLBACK === "true"
+    ) {
+      try {
+        const textBody =
+          `[LOCAL TEST • ${templateName}]\n` +
+          `Hi ${customerName || "Traveller"}, greetings from Traviska! 🌄\n\n` +
+          `Here is the official WhatsApp group joining link for *${tripTitle || "Traviska Trip"}* (${departureDate || "Upcoming Departure"}, Booking ${bookingCode || "—"}):\n\n` +
+          `👉 ${groupLink}`;
+        const txtRes = await sendMetaWhatsAppPayload({
+          phoneNumberId,
+          token,
+          payload: {
+            to: parsedPhone.waDigits,
+            type: "text",
+            text: { preview_url: true, body: textBody },
+          },
+        });
+        return {
+          configured: true,
+          status: "API Accepted",
+          devTextFallback: true,
+          messageId: txtRes.messages?.[0]?.id || "",
+          recipient: parsedPhone.e164,
+          templateName,
+        };
+      } catch (txtErr) {
+        return {
+          configured: true,
+          status: "Failed",
+          errorCode: String(txtErr.code || ""),
+          error: txtErr.message,
+          recipient: parsedPhone.e164,
+          templateName,
+        };
+      }
+    }
     return {
       configured: true,
       status: isPending ? "Template Pending Approval" : "Failed",
@@ -1201,6 +1240,330 @@ async function sendDepartureGroupLinkWhatsApp({
   }
 }
 
+async function sendPartialOrBalanceWhatsApp({
+  invoice,
+  pdfBuffer = null,
+  pdfFileName = "",
+  stage = "partial", // "partial" | "balance_cleared"
+  balanceClearedPaise = 0,
+  origin = "",
+}) {
+  const parsedPhone = parseAndValidatePhone(invoice?.customerSnapshot?.phone);
+  if (!parsedPhone.valid) {
+    return { configured: isWhatsAppConfigured(), status: "Skipped", reason: parsedPhone.reason };
+  }
+
+  const secureLink = buildSecureInvoiceLink(invoice, origin);
+  const isCleared = stage === "balance_cleared";
+  const templateName = isCleared
+    ? (process.env.WHATSAPP_BALANCE_CLEARED_TEMPLATE || "traviska_balance_cleared_v1").trim()
+    : (process.env.WHATSAPP_PARTIAL_TEMPLATE || "traviska_partial_payment_v1").trim();
+
+  const customerName = sanitizeTemplateParam(invoice.customerSnapshot?.name || "Traveller");
+  const bookingCode = sanitizeTemplateParam(invoice.bookingCode || "—");
+  const tripTitle = sanitizeTemplateParam(invoice.tripSnapshot?.title || "Traviska Trip");
+  const travelDate = sanitizeTemplateParam(invoice.tripSnapshot?.travelDate || "Upcoming");
+  const totalPaid = sanitizeTemplateParam(formatINR(invoice.pricing?.netPaidPaise || 0));
+  const balanceDue = sanitizeTemplateParam(formatINR(invoice.pricing?.balanceDuePaise || 0));
+  const clearedAmt = sanitizeTemplateParam(formatINR(balanceClearedPaise || invoice.pricing?.netPaidPaise || 0));
+
+  const bodyParams = isCleared
+    ? [customerName, clearedAmt, tripTitle, bookingCode, totalPaid, sanitizeTemplateParam(secureLink, 240)]
+    : [customerName, bookingCode, tripTitle, travelDate, totalPaid, balanceDue, sanitizeTemplateParam(secureLink, 240)];
+
+  if (!isWhatsAppConfigured() || !hasWhatsAppOptIn(invoice, false)) {
+    return {
+      configured: isWhatsAppConfigured(),
+      status: !hasWhatsAppOptIn(invoice, false) ? "Opt-In Required" : "Preview Only",
+      recipient: parsedPhone.e164,
+      templateName,
+      previewMessage: isCleared
+        ? `Hello ${customerName}, your remaining balance of ${clearedAmt} for ${tripTitle} (Booking ${bookingCode}) has been received and cleared. Total paid: ${totalPaid}. Enjoy your trip! Invoice: ${secureLink}`
+        : `Hello ${customerName}, your booking ${bookingCode} for ${tripTitle} (${travelDate}) is confirmed with partial payment ${totalPaid}. Remaining balance: ${balanceDue}. Pay online or to your Captain before the trip starts. Invoice: ${secureLink}`,
+    };
+  }
+
+  const token = process.env.WHATSAPP_API_TOKEN;
+  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  const lang = process.env.WHATSAPP_TEMPLATE_LANG || "en";
+
+  try {
+    const components = [];
+    if (pdfBuffer) {
+      try {
+        const mediaId = await uploadWhatsAppPdfMedia({
+          pdfBuffer,
+          fileName: pdfFileName || `${invoice.invoiceNumber.replace(/\//g, "-")}.pdf`,
+          phoneNumberId,
+          token,
+        });
+        components.push({
+          type: "header",
+          parameters: [
+            {
+              type: "document",
+              document: {
+                id: mediaId,
+                filename: pdfFileName || `${invoice.invoiceNumber.replace(/\//g, "-")}.pdf`,
+              },
+            },
+          ],
+        });
+      } catch (mediaErr) {
+        console.warn("WhatsApp PDF upload warning:", mediaErr.message);
+      }
+    }
+    components.push({
+      type: "body",
+      parameters: bodyParams.map((text) => ({ type: "text", text })),
+    });
+
+    const data = await callMetaGraphMessagesApi({
+      phoneNumberId,
+      token,
+      payload: {
+        messaging_product: "whatsapp",
+        to: parsedPhone.waDigits,
+        type: "template",
+        template: {
+          name: templateName,
+          language: { code: lang },
+          components,
+        },
+      },
+    });
+
+    return {
+      configured: true,
+      status: "API Accepted",
+      messageId: data.messages?.[0]?.id || "",
+      recipient: parsedPhone.e164,
+      templateName,
+    };
+  } catch (err) {
+    return {
+      configured: true,
+      status: String(err.message || "").toLowerCase().includes("template") ? "Template Pending Approval" : "Failed",
+      error: err.message,
+      recipient: parsedPhone.e164,
+      templateName,
+    };
+  }
+}
+
+async function sendCaptainAssignmentOrGroupWhatsApp({
+  phone,
+  captainName,
+  tripTitle,
+  departureDate,
+  groupLink = "",
+  mode = "", // "assigned" | "group" | "assigned_with_group"
+}) {
+  const parsedPhone = parseAndValidatePhone(phone);
+  if (!parsedPhone.valid) {
+    return { configured: isWhatsAppConfigured(), status: "Skipped", reason: parsedPhone.reason };
+  }
+
+  const cleanLink = String(groupLink || "").trim();
+  const resolvedMode =
+    mode || (cleanLink ? "group" : "assigned");
+  const hasGroup = resolvedMode === "group" || resolvedMode === "assigned_with_group";
+
+  const templateName =
+    resolvedMode === "assigned_with_group"
+      ? (process.env.WHATSAPP_CAPTAIN_ASSIGNED_GROUP_TEMPLATE || "traviska_captain_assigned_group_v1").trim()
+      : resolvedMode === "group"
+      ? (process.env.WHATSAPP_CAPTAIN_GROUP_TEMPLATE || "traviska_captain_trip_group_v1").trim()
+      : (process.env.WHATSAPP_CAPTAIN_ASSIGNED_TEMPLATE || "traviska_captain_assigned_v1").trim();
+
+  const cName = sanitizeTemplateParam(captainName || "Captain");
+  const tTitle = sanitizeTemplateParam(tripTitle || "Traviska Trip");
+  const tDate = sanitizeTemplateParam(departureDate || "Upcoming Departure");
+
+  if (!isWhatsAppConfigured()) {
+    return {
+      configured: false,
+      status: "Preview Only",
+      recipient: parsedPhone.e164,
+      templateName,
+    };
+  }
+
+  const token = process.env.WHATSAPP_API_TOKEN;
+  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  const langCode = (process.env.WHATSAPP_TEMPLATE_LANG || "en").trim();
+
+  const bodyParameters = hasGroup
+    ? [
+        { type: "text", text: cName },
+        { type: "text", text: tTitle },
+        { type: "text", text: tDate },
+        { type: "text", text: sanitizeTemplateParam(cleanLink, 240) },
+      ]
+    : [
+        { type: "text", text: cName },
+        { type: "text", text: tTitle },
+        { type: "text", text: tDate },
+      ];
+
+  try {
+    const tplRes = await sendMetaWhatsAppPayload({
+      phoneNumberId,
+      token,
+      payload: {
+        to: parsedPhone.waDigits,
+        type: "template",
+        template: {
+          name: templateName,
+          language: { code: langCode },
+          components: [{ type: "body", parameters: bodyParameters }],
+        },
+      },
+    });
+    return {
+      configured: true,
+      status: "API Accepted",
+      messageId: tplRes.messages?.[0]?.id || "",
+      recipient: parsedPhone.e164,
+      templateName,
+    };
+  } catch (err) {
+    const isPending = Number(err.code) === 132001 || /not exist|translation/i.test(err.message || "");
+    if (
+      isPending &&
+      process.env.NODE_ENV !== "production" &&
+      process.env.WHATSAPP_DEV_TEXT_FALLBACK === "true"
+    ) {
+      try {
+        const textBody = hasGroup
+          ? `[LOCAL TEST • ${templateName}]\nHi Captain ${cName}, you are assigned to *${tTitle}* (${tDate}).\n\nJoin the expedition WhatsApp group here:\n👉 ${cleanLink}`
+          : `[LOCAL TEST • ${templateName}]\nHi Captain ${cName}, you have been assigned to *${tTitle}* (${tDate}). Please check your Captain Portal for trip details.`;
+        const txtRes = await sendMetaWhatsAppPayload({
+          phoneNumberId,
+          token,
+          payload: {
+            to: parsedPhone.waDigits,
+            type: "text",
+            text: { preview_url: true, body: textBody },
+          },
+        });
+        return {
+          configured: true,
+          status: "API Accepted",
+          devTextFallback: true,
+          messageId: txtRes.messages?.[0]?.id || "",
+          recipient: parsedPhone.e164,
+          templateName,
+        };
+      } catch (txtErr) {
+        return {
+          configured: true,
+          status: "Failed",
+          errorCode: String(txtErr.code || ""),
+          error: txtErr.message,
+          recipient: parsedPhone.e164,
+          templateName,
+        };
+      }
+    }
+    return {
+      configured: true,
+      status: isPending ? "Template Pending Approval" : "Failed",
+      errorCode: String(err.code || ""),
+      error: isPending ? `Template "${templateName}" is awaiting Meta approval.` : err.message,
+      recipient: parsedPhone.e164,
+      templateName,
+    };
+  }
+}
+
+async function notifySlotCaptainsGroupLink({ slotId, groupLink }) {
+  const cleanLink = String(groupLink || "").trim();
+  if (!slotId || !cleanLink) {
+    return { captainSentCount: 0, captainResults: [] };
+  }
+
+  const TripSlot = require("../models/TripSlot");
+  const CaptainAssignment = require("../models/CaptainAssignment");
+
+  const slot = await TripSlot.findById(slotId)
+    .populate("trip", "title")
+    .populate("assignedCaptain", "name phone")
+    .populate("assignedCaptains.captain", "name phone");
+
+  if (!slot) {
+    return { captainSentCount: 0, captainResults: [] };
+  }
+
+  const departureDateStr = slot.date
+    ? new Date(slot.date).toLocaleDateString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      })
+    : "Upcoming Departure";
+
+  const capAssignments = await CaptainAssignment.find({
+    $or: [{ slotId: slot._id }, { slot: slot._id }],
+    status: { $ne: "Cancelled" },
+  }).populate("captainId captain", "name phone");
+
+  const captainCandidates = [];
+  for (const ca of capAssignments) {
+    const capObj = ca.captainId || ca.captain;
+    if (capObj && capObj.phone) captainCandidates.push(capObj);
+  }
+  if (Array.isArray(slot.assignedCaptains)) {
+    for (const ac of slot.assignedCaptains) {
+      if (ac?.captain && ac.captain.phone) captainCandidates.push(ac.captain);
+    }
+  }
+  if (slot.assignedCaptain && slot.assignedCaptain.phone) {
+    captainCandidates.push(slot.assignedCaptain);
+  }
+
+  const seenCapPhones = new Set();
+  let captainSentCount = 0;
+  const captainResults = [];
+
+  for (const cap of captainCandidates) {
+    if (!cap?.phone) continue;
+    const last10 = String(cap.phone).replace(/\D/g, "").slice(-10);
+    if (!last10 || seenCapPhones.has(last10)) continue;
+    seenCapPhones.add(last10);
+
+    const capRes = await sendCaptainAssignmentOrGroupWhatsApp({
+      phone: cap.phone,
+      captainName: cap.name || "Captain",
+      tripTitle: slot.trip?.title || "Traviska Trip",
+      departureDate: departureDateStr,
+      groupLink: cleanLink,
+      mode: "group",
+    });
+
+    if (capRes.status === "API Accepted") {
+      captainSentCount += 1;
+      console.log(
+        `✅ Captain group link WhatsApp sent to ${cap.name} (${cap.phone}) using ${capRes.templateName}`
+      );
+    } else {
+      console.warn(
+        `⚠️ Captain group link WhatsApp (${cap.name} / ${cap.phone}) -> ${capRes.status}: ${capRes.error || capRes.reason || ""}`
+      );
+    }
+
+    captainResults.push({
+      captainId: String(cap._id || ""),
+      name: cap.name || "Captain",
+      status: capRes.status,
+      templateName: capRes.templateName || "",
+      error: capRes.error || "",
+    });
+  }
+
+  return { captainSentCount, captainResults };
+}
+
 module.exports = {
   isWhatsAppConfigured,
   hasWhatsAppOptIn,
@@ -1212,7 +1575,10 @@ module.exports = {
   prepareWhatsAppPreview,
   sendOrPrepareWhatsApp,
   sendOrPrepareWhatsAppRefund,
+  sendPartialOrBalanceWhatsApp,
   sendCaptainOtpWhatsApp,
   sendDepartureGroupLinkWhatsApp,
+  sendCaptainAssignmentOrGroupWhatsApp,
+  notifySlotCaptainsGroupLink,
   processWhatsAppWebhookPayload,
 };

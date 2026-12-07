@@ -1,6 +1,6 @@
 import "./App.css";
 
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import {
   BrowserRouter,
   Routes,
@@ -12,6 +12,8 @@ import {
 import Navbar from "./components/Navbar";
 import Footer from "./components/Footer";
 import { SEO } from "./components/SEO";
+import { PolicyModalProvider } from "./context/PolicyModalContext";
+import { PageTransition } from "./components/LuxuryMotion";
 
 // Keep Home in the main bundle for instant initial landing; lazy-load secondary routes.
 import Home from "./pages/Home";
@@ -23,6 +25,8 @@ const Booking = lazyWithRetry(() => import("./pages/Booking"));
 const Login = lazyWithRetry(() => import("./pages/Login"));
 const CustomerLogin = lazyWithRetry(() => import("./pages/CustomerLogin"));
 const CustomerDashboard = lazyWithRetry(() => import("./pages/CustomerDashboard"));
+const PaymentRequestPage = lazyWithRetry(() => import("./pages/PaymentRequestPage"));
+const NotFound = lazyWithRetry(() => import("./pages/NotFound"));
 const ProtectedCustomer = lazyWithRetry(() => import("./components/ProtectedCustomer"));
 import RouteErrorBoundary from "./components/RouteErrorBoundary";
 
@@ -99,6 +103,12 @@ const StaffResetPassword = named(() => import("./pages/StaffResetPassword"), "St
 
 function AppContent() {
   const location = useLocation();
+
+  useEffect(() => {
+    if (!location.hash) {
+      window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+    }
+  }, [location.pathname, location.hash]);
   const isAdmin = location.pathname.startsWith("/admin");
   const isCaptain = location.pathname.startsWith("/captain");
   const isSales = location.pathname.startsWith("/sales");
@@ -141,9 +151,16 @@ function AppContent() {
           robots="noindex, nofollow"
         />
       )}
+      {!hidePublicChrome && (
+        <a href="#main-content" className="lx-skip-link">
+          Skip to content
+        </a>
+      )}
       {!hidePublicChrome && <Navbar />}
 
      <RouteErrorBoundary>
+     <main id={!hidePublicChrome ? "main-content" : undefined}>
+     <PageTransition routeKey={location.pathname} enabled={!hidePublicChrome}>
      <Suspense
        fallback={
          <div
@@ -186,6 +203,8 @@ function AppContent() {
   <Route path="/admin/sections" element={<ProtectedAdmin />} />
   <Route path="/admin/customers" element={<ProtectedAdmin />} />
   <Route path="/admin/invoices" element={<ProtectedAdmin />} />
+  <Route path="/admin/payments" element={<ProtectedAdmin />} />
+  <Route path="/pay/:requestCode" element={<PaymentRequestPage />} />
   <Route path="/admin/operations" element={<ProtectedAdmin />} />
   <Route path="/admin/operations/*" element={<ProtectedAdmin />} />
   <Route path="/admin/reports" element={<ProtectedAdmin />} />
@@ -277,8 +296,11 @@ function AppContent() {
   <Route path="/admin/reset-password" element={<StaffResetPassword />} />
 
   <Route path="/admin-login" element={<Navigate to="/admin/login" replace />} />
+  <Route path="*" element={<NotFound />} />
 </Routes>
      </Suspense>
+     </PageTransition>
+     </main>
      </RouteErrorBoundary>
 
       {!hidePublicChrome && <Footer />}
@@ -289,7 +311,9 @@ function AppContent() {
 export default function App() {
   return (
     <BrowserRouter>
-      <AppContent />
+      <PolicyModalProvider>
+        <AppContent />
+      </PolicyModalProvider>
     </BrowserRouter>
   );
 }

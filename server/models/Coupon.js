@@ -56,6 +56,10 @@ const couponSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    isHidden: {
+      type: Boolean,
+      default: false,
+    },
     usageLimit: {
       type: Number,
       default: 100,

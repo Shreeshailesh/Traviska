@@ -103,10 +103,21 @@ function Navbar() {
     }
   };
 
-  const isTransparent = location.pathname === "/" || location.pathname === "/customer/dashboard";
+  const isTransparentPage =
+    location.pathname === "/about" ||
+    location.pathname === "/contact";
+
+  const isTransparent =
+    location.pathname === "/" ||
+    isTransparentPage ||
+    location.pathname === "/customer/dashboard";
 
   return (
-    <nav className={`navbar ${scrolled ? "scrolled" : ""} ${isTransparent && !scrolled ? "navbar-transparent" : ""}`}>
+    <nav
+      className={`navbar ${scrolled ? "scrolled" : ""} ${
+        isTransparent && !scrolled ? "navbar-transparent" : ""
+      } ${isTransparentPage ? "navbar-transparent-page" : ""}`.trim()}
+    >
       {/* LOGO */}
       <Link to="/" className="logo-section">
         <img src={logo} alt="Traviska" width={36} height={36} className="logo-img" />

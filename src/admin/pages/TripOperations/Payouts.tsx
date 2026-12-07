@@ -146,6 +146,7 @@ export const CaptainPayouts: React.FC = () => {
 
   // Selected Captain for drilling down into payments
   const [selectedCaptainId, setSelectedCaptainId] = useState<string | null>(null);
+  const [activeTripKey, setActiveTripKey] = useState<string | null>(null);
 
   // Filter Tabs: "all" | "pending" | "approved" | "settled" | "history"
   const [activeTab, setActiveTab] = useState<"all" | "pending" | "approved" | "settled" | "history">("all");
@@ -262,11 +263,74 @@ export const CaptainPayouts: React.FC = () => {
     return Array.from(map.values());
   }, [payouts]);
 
-  // Filter captain groups by active tab and search
+  // Aggregate payouts by trip for trip-wise selection
+  const tripBuckets = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        tripKey: string;
+        tripTitle: string;
+        captainIds: Set<string>;
+        departuresCount: number;
+        pendingAmount: number;
+        pendingCount: number;
+        approvedAmount: number;
+        approvedCount: number;
+        settledAmount: number;
+        settledCount: number;
+      }
+    >();
+
+    payouts.forEach((p) => {
+      const key = String(p.tripId || p.tripTitle || "unknown");
+      if (!map.has(key)) {
+        map.set(key, {
+          tripKey: key,
+          tripTitle: p.tripTitle || "Untitled Trip",
+          captainIds: new Set<string>(),
+          departuresCount: 0,
+          pendingAmount: 0,
+          pendingCount: 0,
+          approvedAmount: 0,
+          approvedCount: 0,
+          settledAmount: 0,
+          settledCount: 0,
+        });
+      }
+      const b = map.get(key)!;
+      b.departuresCount += 1;
+      if (p.captainId || p.captainName) b.captainIds.add(String(p.captainId || p.captainName));
+      if (p.status === "Pending") {
+        b.pendingCount += 1;
+        b.pendingAmount += p.remainingBalance || p.totalPayout || 0;
+      } else if (p.status === "Approved") {
+        b.approvedCount += 1;
+        b.approvedAmount += p.remainingBalance || p.totalPayout || 0;
+      } else if (p.status === "Settled") {
+        b.settledCount += 1;
+        b.settledAmount += p.amountPaid || p.totalPayout || 0;
+      }
+    });
+
+    return Array.from(map.values());
+  }, [payouts]);
+
+  const activeTripBucket = useMemo(
+    () => (activeTripKey ? tripBuckets.find((b) => b.tripKey === activeTripKey) || null : null),
+    [tripBuckets, activeTripKey]
+  );
+
+  const visibleHistory = useMemo(() => {
+    if (!activeTripBucket) return settlementHistory;
+    return settlementHistory.filter((tx) => tx.tripTitle === activeTripBucket.tripTitle);
+  }, [settlementHistory, activeTripBucket]);
+
+  // Filter captain groups by active trip, active tab and search
   const filteredCaptainGroups = useMemo(() => {
     return captainGroups
       .map((grp) => {
         const matchedPayouts = grp.payouts.filter((p) => {
+          if (activeTripKey && String(p.tripId || p.tripTitle || "unknown") !== activeTripKey) return false;
           if (activeTab === "pending" && p.status !== "Pending") return false;
           if (activeTab === "approved" && p.status !== "Approved") return false;
           if (activeTab === "settled" && p.status !== "Settled") return false;
@@ -297,7 +361,7 @@ export const CaptainPayouts: React.FC = () => {
 
         return grp.filteredPayouts.length > 0;
       });
-  }, [captainGroups, activeTab, selectedTrip, searchQuery]);
+  }, [captainGroups, activeTripKey, activeTab, selectedTrip, searchQuery]);
 
   // The captain currently selected for drilling down
   const activeCaptainGroup = useMemo(() => {
@@ -637,6 +701,111 @@ export const CaptainPayouts: React.FC = () => {
         />
       </div>
 
+      {activeTripKey === null ? (
+        /* 2A. Trip-wise Selection Grid */
+        <div className="bg-white rounded-2xl border border-gray-200/90 shadow-2xs p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div>
+              <h2 className="text-base font-extrabold text-gray-900 tracking-tight">
+                Select a Trip to View Captain Payouts
+              </h2>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Trips are separated so you can review captain honorariums and expense claims one trip at a time.
+              </p>
+            </div>
+            <span className="px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold">
+              {tripBuckets.length} {tripBuckets.length === 1 ? "Trip" : "Trips"}
+            </span>
+          </div>
+
+          {loading ? (
+            <div className="py-12 text-center text-xs text-gray-500">Loading trips...</div>
+          ) : tripBuckets.length === 0 ? (
+            <div className="py-12 text-center text-xs text-gray-500">
+              No captain payouts recorded yet.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {tripBuckets.map((tb) => (
+                <button
+                  key={tb.tripKey}
+                  type="button"
+                  onClick={() => {
+                    setActiveTripKey(tb.tripKey);
+                    setSelectedCaptainId(null);
+                    setActiveTab("all");
+                  }}
+                  className="text-left bg-white hover:bg-emerald-50/30 border border-gray-200 hover:border-emerald-300 rounded-2xl p-4 transition-all shadow-2xs hover:shadow-sm cursor-pointer flex flex-col justify-between gap-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-extrabold text-gray-900">{tb.tripTitle}</div>
+                      <div className="text-xs text-gray-500 mt-0.5">
+                        {tb.captainIds.size} {tb.captainIds.size === 1 ? "Captain" : "Captains"} • {tb.departuresCount} {tb.departuresCount === 1 ? "Departure" : "Departures"}
+                      </div>
+                    </div>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-gray-100 text-gray-700 text-[11px] font-bold shrink-0">
+                      Open <ChevronRight className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 pt-2 border-t border-gray-100 text-xs">
+                    <div>
+                      <div className="text-[10.5px] text-gray-500 uppercase font-semibold">Pending</div>
+                      <div className="font-bold text-amber-700">₹{tb.pendingAmount.toLocaleString("en-IN")}</div>
+                    </div>
+                    <div>
+                      <div className="text-[10.5px] text-gray-500 uppercase font-semibold">Ready</div>
+                      <div className="font-bold text-blue-700">₹{tb.approvedAmount.toLocaleString("en-IN")}</div>
+                    </div>
+                    <div>
+                      <div className="text-[10.5px] text-gray-500 uppercase font-semibold">Settled</div>
+                      <div className="font-bold text-emerald-700">₹{tb.settledAmount.toLocaleString("en-IN")}</div>
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          {/* Selected Trip Header Bar */}
+          <div className="bg-white rounded-2xl border border-gray-200/90 shadow-2xs p-4 mb-5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTripKey(null);
+                  setSelectedCaptainId(null);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold cursor-pointer transition-colors"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>All Trips</span>
+              </button>
+              <div>
+                <div className="text-sm font-extrabold text-gray-900">
+                  {activeTripBucket?.tripTitle || "Selected Trip"}
+                </div>
+                <div className="text-xs text-gray-500">
+                  {activeTripBucket?.captainIds.size || 0} Captain(s) • {activeTripBucket?.departuresCount || 0} Departure(s)
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-bold">
+                Pending: ₹{(activeTripBucket?.pendingAmount || 0).toLocaleString("en-IN")}
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-blue-50 text-blue-800 border border-blue-200 font-bold">
+                Ready: ₹{(activeTripBucket?.approvedAmount || 0).toLocaleString("en-IN")}
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold">
+                Settled: ₹{(activeTripBucket?.settledAmount || 0).toLocaleString("en-IN")}
+              </span>
+            </div>
+          </div>
+
       {/* 3. Action Notification Banner if approved payouts are waiting */}
       {summary.approvedPayouts.count > 0 && activeTab !== "approved" && !selectedCaptainId && (
         <div className="p-4 bg-gradient-to-r from-emerald-50 via-teal-50/60 to-emerald-50 border border-emerald-200/90 rounded-2xl flex items-center justify-between text-xs text-emerald-950 shadow-2xs">
@@ -828,7 +997,7 @@ export const CaptainPayouts: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {settlementHistory.length === 0 ? (
+                {visibleHistory.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="text-center py-14 text-gray-500">
                       <div className="flex flex-col items-center gap-2 max-w-sm mx-auto">
@@ -843,7 +1012,7 @@ export const CaptainPayouts: React.FC = () => {
                     </td>
                   </tr>
                 ) : (
-                  settlementHistory.map((tx) => (
+                  visibleHistory.map((tx) => (
                     <tr key={tx._id} className="hover:bg-emerald-50/30 transition-colors">
                       <td className="px-5 py-3.5">
                         <span className="font-bold text-gray-900 block text-xs">
@@ -1631,6 +1800,8 @@ export const CaptainPayouts: React.FC = () => {
             </div>
           )}
         </div>
+      )}
+        </>
       )}
 
       {/* ===================================================================== */}

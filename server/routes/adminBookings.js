@@ -7,7 +7,7 @@ const TripSlot = require("../models/TripSlot");
 const Coupon = require("../models/Coupon");
 const BookingRequest = require("../models/BookingRequest");
 const Invoice = require("../models/Invoice");
-const { POLICY_VERSION, calculateCancellationRefund } = require("../services/cancellationPolicyService");
+const { POLICY_VERSION, isPartialPaymentBooking, calculateCancellationRefund } = require("../services/cancellationPolicyService");
 const {
   queueAndSendEmail,
   queueAndSendWhatsApp,
@@ -327,6 +327,7 @@ module.exports = function adminBookingRoutes({ authMiddleware, adminMiddleware }
 
       // Calculate tab counts for current view
       let bookedCount = 0;
+      let partiallyPaidCount = 0;
       let rescheduledCount = 0;
       let cancelledCount = 0;
 
@@ -335,6 +336,9 @@ module.exports = function adminBookingRoutes({ authMiddleware, adminMiddleware }
           cancelledCount += 1;
         } else {
           bookedCount += 1;
+          if (b.bookingPaymentState === "Partially Paid" || Number(b.outstandingAmount || 0) > 0) {
+            partiallyPaidCount += 1;
+          }
         }
 
         if (b.isRescheduled || (Array.isArray(b.rescheduleHistory) && b.rescheduleHistory.length > 0)) {
@@ -345,6 +349,10 @@ module.exports = function adminBookingRoutes({ authMiddleware, adminMiddleware }
       // Filter by tab
       if (tab === "booked") {
         filtered = filtered.filter((b) => b.status !== "Cancelled");
+      } else if (tab === "partiallyPaid") {
+        filtered = filtered.filter(
+          (b) => b.status !== "Cancelled" && (b.bookingPaymentState === "Partially Paid" || Number(b.outstandingAmount || 0) > 0)
+        );
       } else if (tab === "rescheduled") {
         filtered = filtered.filter(
           (b) => b.isRescheduled || (Array.isArray(b.rescheduleHistory) && b.rescheduleHistory.length > 0)
@@ -454,6 +462,13 @@ module.exports = function adminBookingRoutes({ authMiddleware, adminMiddleware }
           couponCode: b.couponCode || null,
           discountAmount: Number(b.discountAmount) || 0,
           paymentStatus: b.paymentStatus || "Pending",
+          bookingPaymentState: b.bookingPaymentState || (b.paymentStatus === "Paid" ? "Fully Paid" : "Unpaid"),
+          paidAmount: Number(b.paidAmount || (b.paymentStatus === "Paid" ? b.total || 0 : 0)),
+          outstandingAmount:
+            b.outstandingAmount != null
+              ? Number(b.outstandingAmount)
+              : Math.max(0, Number(b.total || 0) - Number(b.paidAmount || (b.paymentStatus === "Paid" ? b.total || 0 : 0))),
+          captainCollection: b.captainCollection || null,
           paymentMethod: b.paymentMethod || "Online",
           paymentReference: b.paymentReference || b.paymentId || "-",
           status: b.status || "Confirmed",
@@ -483,6 +498,7 @@ module.exports = function adminBookingRoutes({ authMiddleware, adminMiddleware }
         bookings: formattedBookings,
         counts: {
           booked: bookedCount,
+          partiallyPaid: partiallyPaidCount,
           rescheduled: rescheduledCount,
           cancelled: cancelledCount,
           total: bookedCount + cancelledCount,
@@ -843,7 +859,12 @@ module.exports = function adminBookingRoutes({ authMiddleware, adminMiddleware }
       const source = req.body?.cancellationSource === "Traviska" ? "Traviska" : "Customer";
       const customerFacingReason = String(req.body?.customerFacingExplanation || reason).trim();
 
-      let amountPaidRupees = booking.paymentStatus === "Paid" ? Math.round(Number(booking.total || 0)) : 0;
+      let amountPaidRupees =
+        booking.paymentStatus === "Paid"
+          ? Math.round(Number(booking.total || 0))
+          : Number(booking.paidAmount || 0) > 0
+          ? Math.round(Number(booking.paidAmount || 0))
+          : 0;
       let slotDate = booking.date;
       try {
         const [inv, slotDoc] = await Promise.all([
@@ -862,6 +883,7 @@ module.exports = function adminBookingRoutes({ authMiddleware, adminMiddleware }
         amountPaidRupees,
         departureDate: slotDate,
         source,
+        isPartialPayment: isPartialPaymentBooking(booking),
       });
 
       booking.status = "Cancelled";

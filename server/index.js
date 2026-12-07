@@ -97,8 +97,73 @@ const corsOptions = {
 };
 
 // Mount CORS before all routes & middleware to intercept all requests & preflights
+app.disable("x-powered-by");
+app.set("trust proxy", 1);
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  next();
+});
+
 app.use(cors(corsOptions));
 app.options(/(.*)/, cors(corsOptions));
+
+// In-memory sliding-window rate limiter to protect auth, OTP, and public endpoints against bot floods
+function createRateLimiter({ windowMs, max, message }) {
+  const hits = new Map();
+  const cleanupTimer = setInterval(() => {
+    const cutoff = Date.now() - windowMs;
+    for (const [key, timestamps] of hits.entries()) {
+      const recent = timestamps.filter((ts) => ts > cutoff);
+      if (recent.length === 0) hits.delete(key);
+      else hits.set(key, recent);
+    }
+  }, Math.max(30000, windowMs));
+  if (cleanupTimer.unref) cleanupTimer.unref();
+
+  return (req, res, next) => {
+    const ip =
+      (req.headers["x-forwarded-for"] && String(req.headers["x-forwarded-for"]).split(",")[0].trim()) ||
+      req.ip ||
+      req.socket?.remoteAddress ||
+      "unknown";
+    const now = Date.now();
+    const cutoff = now - windowMs;
+    const recent = (hits.get(ip) || []).filter((ts) => ts > cutoff);
+    if (recent.length >= max) {
+      return res.status(429).json({
+        success: false,
+        message: message || "Too many requests. Please wait a moment and try again.",
+      });
+    }
+    recent.push(now);
+    hits.set(ip, recent);
+    next();
+  };
+}
+
+const authRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  message: "Too many login/OTP attempts. Please try again in 15 minutes.",
+});
+
+const publicWriteRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 80,
+  message: "Too many requests from this IP. Please slow down and try again shortly.",
+});
+
+const generalApiRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 400,
+  message: "Rate limit exceeded. Please retry in a few seconds.",
+});
+
+app.use(["/login", "/admin/login", "/api/captain/send-otp", "/api/captain/verify-otp", "/api/staff/forgot-password", "/api/staff/reset-password"], authRateLimiter);
+app.use(["/api/enquiries", "/coupons/validate", "/create-order", "/api/customer/checkout/create-pending"], publicWriteRateLimiter);
+app.use(generalApiRateLimiter);
 
 app.use(
   express.json({
@@ -163,7 +228,7 @@ const authMiddleware = async (req, res, next) => {
     req.user = decoded;
 
     // Validate account status against MongoDB to immediately reject suspended or revoked accounts
-    const user = await User.findById(decoded.id).select("role isActive isSuspended sessionsRevokedAt");
+    const user = await User.findById(decoded.id).select("role email name phone isActive isSuspended sessionsRevokedAt");
     if (!user) {
       return res.status(401).json({
         success: false,
@@ -293,16 +358,17 @@ app.use("/api/staff-auth", require("./routes/staffPasswordReset")());
 app.use(require("./routes/invoices")({ authMiddleware, adminMiddleware }));
 app.use(require("./routes/customerCheckout")({ authMiddleware }));
 app.use(require("./routes/cancellationReschedule")({ authMiddleware, adminMiddleware }));
+app.use(require("./routes/paymentCollection")({ authMiddleware, adminMiddleware }));
 const { issueInvoiceAndNotifyForBooking } = require("./services/bookingInvoiceHook");
 const PaymentEvent = require("./models/PaymentEvent");
 
 const razorpay =
-  process.env.NODE_ENV === "production"
-    ? null
-    : new Razorpay({
+  process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET
+    ? new Razorpay({
         key_id: process.env.RAZORPAY_KEY_ID,
         key_secret: process.env.RAZORPAY_KEY_SECRET,
-      });
+      })
+    : null;
 
 app.get("/", (req, res) => {
   res.send("Traviska Backend is Running 🚀");
@@ -427,16 +493,30 @@ app.post("/booking", async (req, res) => {
   }
 });
 
-app.post("/create-order", async (req, res) => {
+const getIstDayStartMs = (value) => {
+  const d = value ? new Date(value) : new Date();
+  if (Number.isNaN(d.getTime())) return null;
+  const istStr = d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const parsed = new Date(`${istStr}T00:00:00+05:30`);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.getTime();
+};
 
-    if (process.env.NODE_ENV === "production") {
+const getDaysUntilDepartureIst = (departureDate) => {
+  const depMs = getIstDayStartMs(departureDate);
+  const todayMs = getIstDayStartMs(new Date());
+  if (depMs === null || todayMs === null) return 0;
+  return Math.floor((depMs - todayMs) / 86400000);
+};
+
+app.post("/create-order", async (req, res) => {
+  if (!razorpay || !process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) {
     return res.status(503).json({
       success: false,
-      message: "Online payments are not available yet. Please contact Traviska for booking assistance.",
+      message: "Razorpay payment gateway is not configured.",
     });
   }
   try {
-    const { tripId, slotId, travellers, pickupLocationId, couponCode, phone, email } = req.body;
+    const { tripId, slotId, travellers, pickupLocationId, couponCode, phone, email, paymentOption } = req.body;
 
     const travellerCount = Number(travellers);
 
@@ -531,8 +611,29 @@ app.post("/create-order", async (req, res) => {
 
     finalPayable = Math.max(0, finalPayable);
 
+    const requestedPartial = String(paymentOption || "full").toLowerCase() === "partial";
+    const daysUntilDeparture = getDaysUntilDepartureIst(slot.date);
+    if (requestedPartial && daysUntilDeparture <= 2) {
+      return res.status(400).json({
+        success: false,
+        message: "Partial payment is only available at least 3 days before departure.",
+      });
+    }
+
+    const chargeAmount = requestedPartial && finalPayable > 1
+      ? Math.max(1, Math.round(finalPayable * 0.5))
+      : finalPayable;
+    const outstandingAmount = Math.max(0, finalPayable - chargeAmount);
+    const isPartialPlan = requestedPartial && outstandingAmount > 0;
+
     // Razorpay minimum order amount is 100 paise (₹1) if online gateway is charged
-    const amount = finalPayable === 0 ? 100 : Math.round(finalPayable * 100);
+    const amount = chargeAmount === 0 ? 100 : Math.round(chargeAmount * 100);
+    if (!Number.isSafeInteger(amount) || amount < 100) {
+      return res.status(400).json({
+        success: false,
+        message: "Minimum Razorpay order amount is 100 paise (₹1).",
+      });
+    }
 
     const order = await razorpay.orders.create({
       amount,
@@ -548,6 +649,9 @@ app.post("/create-order", async (req, res) => {
         couponCode: String(appliedCouponCode),
         discountAmount: String(discountAmount),
         finalPayable: String(finalPayable),
+        paymentPlan: isPartialPlan ? "Partial" : "Full",
+        chargeAmount: String(chargeAmount),
+        outstandingAmount: String(outstandingAmount),
       },
     });
 
@@ -558,11 +662,22 @@ app.post("/create-order", async (req, res) => {
         originalTotal,
         discountAmount,
         finalPayable,
+        chargeAmount,
+        outstandingAmount,
+        paymentPlan: isPartialPlan ? "Partial" : "Full",
+        daysUntilDeparture,
+        partialEligible: daysUntilDeparture > 2,
         couponCode: appliedCouponCode || null,
       },
     });
   } catch (err) {
-    console.error(err);
+    console.error("Create order error:", err);
+    if (err?.statusCode === 401) {
+      return res.status(401).json({
+        success: false,
+        message: "Razorpay authentication failed. Check RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET.",
+      });
+    }
     res.status(500).json({
       success: false,
       message: "Failed to create payment order",
@@ -571,10 +686,10 @@ app.post("/create-order", async (req, res) => {
 });
 
 app.post("/verify-payment", async (req, res) => {
-    if (process.env.NODE_ENV === "production") {
+  if (!razorpay || !process.env.RAZORPAY_KEY_SECRET) {
     return res.status(503).json({
       success: false,
-      message: "Online payments are not available yet. Please contact Traviska for booking assistance.",
+      message: "Razorpay payment gateway is not configured.",
     });
   }
   try {
@@ -654,8 +769,8 @@ if (existingBooking) {
     success: true,
     paymentVerified: true,
     bookingConfirmed:
-  existingBooking.status === "Confirmed" &&
-  existingBooking.paymentStatus === "Paid",
+      existingBooking.status === "Confirmed" &&
+      (existingBooking.paymentStatus === "Paid" || existingBooking.bookingPaymentState === "Partially Paid"),
     message: "This payment order has already been processed",
     booking: existingBooking,
   });
@@ -668,7 +783,12 @@ const orderedTravellers = Number(orderNotes.travellers);
 const orderOriginalTotal = Number(orderNotes.originalTotal) || (priceAtOrder * orderedTravellers);
 const orderDiscount = Number(orderNotes.discountAmount) || 0;
 const expectedPayable = Math.max(0, orderOriginalTotal - orderDiscount);
-const expectedPayablePaise = expectedPayable === 0 ? 100 : Math.round(expectedPayable * 100);
+const isPartialOrder = String(orderNotes.paymentPlan || "Full") === "Partial";
+const expectedChargeRupees =
+  isPartialOrder && expectedPayable > 1
+    ? Math.max(1, Math.round(expectedPayable * 0.5))
+    : expectedPayable;
+const expectedPayablePaise = expectedChargeRupees === 0 ? 100 : Math.round(expectedChargeRupees * 100);
 
 if (
   !Number.isFinite(priceAtOrder) ||
@@ -987,7 +1107,22 @@ try {
   total: expectedPayable,
   paymentId: razorpay_payment_id,
   orderId: razorpay_order_id,
-  paymentStatus: "Paid",
+  paymentPlan: String(orderNotes.paymentPlan || "Full") === "Partial" ? "Partial" : "Full",
+  paidAmount: Math.round(Number(razorpayPayment.amount || 0) / 100),
+  outstandingAmount:
+    String(orderNotes.paymentPlan || "Full") === "Partial"
+      ? Math.max(0, expectedPayable - Math.round(Number(razorpayPayment.amount || 0) / 100))
+      : 0,
+  bookingPaymentState:
+    String(orderNotes.paymentPlan || "Full") === "Partial" &&
+    expectedPayable - Math.round(Number(razorpayPayment.amount || 0) / 100) > 0
+      ? "Partially Paid"
+      : "Fully Paid",
+  paymentStatus:
+    String(orderNotes.paymentPlan || "Full") === "Partial" &&
+    expectedPayable - Math.round(Number(razorpayPayment.amount || 0) / 100) > 0
+      ? "Pending"
+      : "Paid",
   status: "Confirmed",
   whatsappOptIn: Boolean(bookingDetails.whatsappOptIn),
   whatsappOptInAt: bookingDetails.whatsappOptIn ? new Date() : null,
@@ -1021,7 +1156,7 @@ try {
       provider: "razorpay",
       providerOrderId: razorpay_order_id,
       providerPaymentId: razorpay_payment_id,
-      paymentType: "Full",
+      paymentType: confirmedBooking.bookingPaymentState === "Partially Paid" ? "Advance" : "Full",
       paymentMethod: razorpayPayment.method || "Razorpay",
       amountPaise: razorpayPayment.amount,
       currency: "INR",
@@ -1038,6 +1173,7 @@ try {
     currentUser: authenticatedCustomerId ? { _id: authenticatedCustomerId, email: customerEmail, role: "customer" } : null,
     origin: req.headers.origin || "",
     paymentEvent,
+    allowPartial: true,
   });
 } catch (hookErr) {
   console.error("Customer verify-payment invoice/notification hook error:", hookErr.message);
@@ -1131,6 +1267,130 @@ await PaymentIssue.findOneAndUpdate(
   }
 });
 
+const { settleBookingBalance } = require("./services/balanceSettlementService");
+
+app.post("/api/customer/bookings/:id/create-balance-order", authMiddleware, async (req, res) => {
+  if (process.env.NODE_ENV === "production") {
+    return res.status(503).json({
+      success: false,
+      message: "Online payments are not available yet. Please contact Traviska for booking assistance.",
+    });
+  }
+  try {
+    const booking = await Booking.findById(req.params.id);
+    if (!booking) {
+      return res.status(404).json({ success: false, message: "Booking not found" });
+    }
+    const isOwner =
+      (booking.customerId && String(booking.customerId) === String(req.user?._id || req.user?.id)) ||
+      (booking.email && req.user?.email && booking.email.toLowerCase() === req.user.email.toLowerCase());
+    if (!isOwner && req.user?.role !== "admin" && req.user?.role !== "super_admin") {
+      return res.status(403).json({ success: false, message: "Forbidden" });
+    }
+    const balance =
+      booking.outstandingAmount != null
+        ? Number(booking.outstandingAmount)
+        : Math.max(0, Number(booking.total || 0) - Number(booking.paidAmount || 0));
+    if (balance <= 0) {
+      return res.status(400).json({ success: false, message: "No balance due on this booking." });
+    }
+    const order = await razorpay.orders.create({
+      amount: Math.round(balance * 100),
+      currency: "INR",
+      receipt: `bal_${booking.bookingCode || booking._id}_${Date.now()}`,
+      notes: {
+        bookingId: String(booking._id),
+        bookingCode: String(booking.bookingCode || ""),
+        paymentPlan: "Balance",
+        balanceRupees: String(balance),
+      },
+    });
+    res.json({ success: true, order, balanceAmount: balance });
+  } catch (err) {
+    console.error("Create balance order error:", err);
+    res.status(500).json({ success: false, message: "Failed to create balance payment order" });
+  }
+});
+
+app.post("/api/customer/bookings/:id/verify-balance-payment", authMiddleware, async (req, res) => {
+  try {
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+      return res.status(400).json({ success: false, message: "Missing payment verification fields" });
+    }
+    const expectedSig = crypto
+      .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
+      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+      .digest("hex");
+    if (expectedSig !== razorpay_signature) {
+      return res.status(400).json({ success: false, message: "Invalid payment signature" });
+    }
+    const booking = await Booking.findById(req.params.id);
+    if (!booking) {
+      return res.status(404).json({ success: false, message: "Booking not found" });
+    }
+    const rzpPayment = await razorpay.payments.fetch(razorpay_payment_id);
+    if (rzpPayment.status !== "captured") {
+      return res.status(400).json({ success: false, message: "Payment not captured" });
+    }
+    const paidBalanceRupees = Math.round(Number(rzpPayment.amount || 0) / 100);
+    const updated = await settleBookingBalance({
+      booking,
+      amountRupees: paidBalanceRupees,
+      paymentMethod: rzpPayment.method || "Razorpay",
+      paymentReference: razorpay_payment_id,
+      source: "customer_online",
+      providerOrderId: razorpay_order_id,
+      providerPaymentId: razorpay_payment_id,
+      createdBy: req.user?._id || null,
+    });
+    res.json({ success: true, message: "Remaining balance cleared successfully.", booking: updated });
+  } catch (err) {
+    console.error("Verify balance payment error:", err);
+    res.status(500).json({ success: false, message: err.message || "Failed to verify balance payment" });
+  }
+});
+
+app.get("/api/admin/bookings/partially-paid", authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const bookings = await Booking.find({
+      status: { $ne: "Cancelled" },
+      $or: [
+        { bookingPaymentState: "Partially Paid" },
+        { outstandingAmount: { $gt: 0 } },
+      ],
+    })
+      .sort({ createdAt: -1 })
+      .lean();
+    res.json({ success: true, bookings });
+  } catch (err) {
+    console.error("Fetch partially paid bookings error:", err);
+    res.status(500).json({ success: false, message: "Failed to load partially paid bookings" });
+  }
+});
+
+app.post("/api/admin/bookings/:id/collect-balance", authMiddleware, adminMiddleware, async (req, res) => {
+  try {
+    const { amount, collectionMode, note } = req.body;
+    const booking = await Booking.findById(req.params.id);
+    if (!booking) {
+      return res.status(404).json({ success: false, message: "Booking not found" });
+    }
+    const updated = await settleBookingBalance({
+      booking,
+      amountRupees: Number(amount) || Number(booking.outstandingAmount || 0),
+      paymentMethod: collectionMode || "Cash",
+      source: "admin",
+      note: note || "Balance collected by Admin",
+      createdBy: req.user?._id || null,
+    });
+    res.json({ success: true, message: "Balance marked as collected.", booking: updated });
+  } catch (err) {
+    console.error("Admin collect balance error:", err);
+    res.status(400).json({ success: false, message: err.message || "Failed to collect balance" });
+  }
+});
+
 app.get("/bookings", authMiddleware, adminMiddleware, async (req, res) => {
   try {
     const bookings = await Booking.find().sort({ createdAt: -1 });
@@ -1199,7 +1459,7 @@ app.get("/customer/verify", authMiddleware, async (req, res) => {
     const customer = await User.findOne({
       _id: req.user.id,
       role: "customer",
-    }).select("name email phone photoUrl");
+    }).select("name email phone photoUrl lastLogin isEmailVerified authProvider");
 
     if (!customer) {
       return res.status(404).json({
@@ -1216,6 +1476,9 @@ app.get("/customer/verify", authMiddleware, async (req, res) => {
         email: customer.email || "",
         phone: customer.phone,
         photoUrl: customer.photoUrl || "",
+        lastLogin: customer.lastLogin || null,
+        isEmailVerified: Boolean(customer.isEmailVerified),
+        authProvider: customer.authProvider || "firebase",
       },
     });
   } catch (error) {
@@ -1390,7 +1653,7 @@ app.post(
       name, email, phone, slotId, travellers,
       requests, paymentMethod, paymentReference,
       paymentConfirmed, travellerDetails, pickupLocation,
-      pickupLocationId,
+      pickupLocationId, paymentOption, partialPaidAmount,
     } = req.body;
 
     const count = Number(travellers);
@@ -1530,6 +1793,17 @@ app.post(
             .session(session)
         : null;
 
+      const totalBookingAmount = price * count;
+      const isAdminPartial = paymentConfirmed && String(paymentOption || "full").toLowerCase() === "partial" && totalBookingAmount > 1;
+      const computedPaidAmount = !paymentConfirmed
+        ? 0
+        : isAdminPartial
+          ? Math.min(totalBookingAmount - 1, Math.max(1, Math.round(Number(partialPaidAmount) || totalBookingAmount * 0.5)))
+          : totalBookingAmount;
+      const computedOutstanding = !paymentConfirmed
+        ? totalBookingAmount
+        : Math.max(0, totalBookingAmount - computedPaidAmount);
+
       const booking = new Booking({
         customerId: matchedCustomer ? matchedCustomer._id : null,
         name: name.trim(),
@@ -1554,7 +1828,7 @@ app.post(
         travellers: count,
         travellerDetails: Array.isArray(travellerDetails) ? travellerDetails : [],
         requests: String(requests || ""),
-        total: price * count,
+        total: totalBookingAmount,
         bookingSource: "Admin",
         paymentMethod,
         paymentReference: String(paymentReference || "").trim(),
@@ -1562,7 +1836,19 @@ app.post(
   paymentConfirmed && paymentMethod !== "Cash"
     ? `${paymentMethod}:${String(paymentReference).trim().toUpperCase()}`
     : undefined,
-        paymentStatus: paymentConfirmed ? "Paid" : "Pending",
+        paymentPlan: isAdminPartial ? "Partial" : "Full",
+        paidAmount: computedPaidAmount,
+        outstandingAmount: computedOutstanding,
+        bookingPaymentState: !paymentConfirmed
+          ? "Unpaid"
+          : isAdminPartial && computedOutstanding > 0
+            ? "Partially Paid"
+            : "Fully Paid",
+        paymentStatus: !paymentConfirmed
+          ? "Pending"
+          : isAdminPartial && computedOutstanding > 0
+            ? "Pending"
+            : "Paid",
         status: paymentConfirmed ? "Confirmed" : "Pending",
         whatsappOptIn: Boolean(req.body.whatsappOptIn),
         whatsappOptInAt: req.body.whatsappOptIn ? new Date() : null,
@@ -1572,11 +1858,41 @@ app.post(
       await booking.save({ session });
       await session.commitTransaction();
 
+      let manualPaymentEvent = null;
+      if (paymentConfirmed) {
+        try {
+          const isProdEnv = process.env.NODE_ENV === "production";
+          manualPaymentEvent = await PaymentEvent.create({
+            eventId: `MANUAL_PAY_${booking._id}`,
+            environment: isProdEnv ? "live" : "test",
+            isSimulated: !isProdEnv,
+            bookingId: booking._id,
+            bookingCode: booking.bookingCode || "",
+            provider: "admin_manual",
+            providerPaymentId:
+              booking.paymentReference || `MAN_${String(booking._id).slice(-8).toUpperCase()}`,
+            paymentType: isAdminPartial ? "Advance" : "Full",
+            paymentMethod: booking.paymentMethod || "UPI",
+            amountPaise: Math.round(computedPaidAmount * 100),
+            currency: "INR",
+            status: "succeeded",
+            verified: true,
+            notes: isAdminPartial
+              ? `Admin manual partial advance (${booking.paymentMethod || "Offline"})`
+              : `Admin manual full payment (${booking.paymentMethod || "Offline"})`,
+            occurredAt: new Date(),
+            createdBy: req.currentUser?._id || null,
+          });
+        } catch {}
+      }
+
       const invoiceHook = paymentConfirmed
         ? await issueInvoiceAndNotifyForBooking({
             booking,
             currentUser: req.currentUser,
             origin: req.headers.origin,
+            paymentEvent: manualPaymentEvent,
+            allowPartial: true,
           })
         : null;
 
@@ -2314,6 +2630,33 @@ app.put(
       trip.pickupLocations = pickupLocations;
       await trip.save();
 
+      // Sync existing non-cancelled bookings that reference these pickupLocationIds
+      try {
+        for (const p of trip.pickupLocations || []) {
+          if (!p._id) continue;
+          const timeStr = (p.pickupTime || "").trim();
+          const label = timeStr ? `${p.name} (${timeStr})` : p.name;
+          await Booking.updateMany(
+            {
+              pickupLocationId: p._id,
+              status: { $ne: "Cancelled" },
+            },
+            {
+              $set: {
+                pickupLocation: label,
+                "pickupDetails.name": p.name || "",
+                "pickupDetails.address": p.address || "",
+                "pickupDetails.landmark": p.landmark || "",
+                "pickupDetails.pickupTime": p.pickupTime || "",
+                "pickupDetails.googleMapsUrl": p.googleMapsUrl || "",
+              },
+            }
+          );
+        }
+      } catch (syncErr) {
+        console.warn("Pickup sync to bookings warning:", syncErr.message);
+      }
+
       res.json({
         success: true,
         message: "Pickup locations saved successfully",
@@ -2561,6 +2904,7 @@ app.post("/customer/firebase-login", async (req, res) => {
     };
 
     let customer = await findCustomer();
+    let isNewCustomer = false;
 
     if (customer) {
       // Security check: ensure account is a customer account
@@ -2601,6 +2945,7 @@ app.post("/customer/firebase-login", async (req, res) => {
       const updateFields = {
         firebaseUid: uid,
         isEmailVerified: isEmailVerified || customer.isEmailVerified,
+        lastLogin: new Date(),
       };
 
       if (email && (!customer.email || customer.email !== email)) {
@@ -2635,7 +2980,9 @@ app.post("/customer/firebase-login", async (req, res) => {
           isEmailVerified,
           authProvider: providerId === "google.com" ? "google" : (providerId === "password" ? "password" : (providerId === "phone" ? "phone" : "firebase")),
           photoUrl: picture || "",
+          lastLogin: new Date(),
         });
+        isNewCustomer = true;
       } catch (createErr) {
         // Concurrency guard: If a simultaneous request created the user concurrently,
         // MongoDB E11000 triggers. Safely resolve without exposing error or failing.
@@ -2677,6 +3024,7 @@ app.post("/customer/firebase-login", async (req, res) => {
       success: true,
       message: "Customer authentication successful",
       token: customerToken,
+      isNewCustomer,
       customer: {
         id: customer._id,
         name: customer.name,
@@ -2686,6 +3034,7 @@ app.post("/customer/firebase-login", async (req, res) => {
         isEmailVerified: customer.isEmailVerified,
         authProvider: customer.authProvider,
         photoUrl: customer.photoUrl || "",
+        isNewCustomer,
       },
     });
   } catch (err) {
@@ -2928,6 +3277,7 @@ app.put("/trip-slots/:id", authMiddleware, adminMiddleware, async (req, res) => 
       });
     }
 
+    const prevGroupLink = (slot.whatsappGroupLink || "").trim();
     if (tripId || trip) slot.trip = tripId || trip;
     if (date) slot.date = date;
     if (totalSlots !== undefined) slot.totalSlots = Number(totalSlots);
@@ -2937,6 +3287,16 @@ app.put("/trip-slots/:id", authMiddleware, adminMiddleware, async (req, res) => 
     if (isClosed !== undefined) slot.isClosed = Boolean(isClosed);
 
     await slot.save();
+
+    const newGroupLink = (slot.whatsappGroupLink || "").trim();
+    if (whatsappGroupLink !== undefined && newGroupLink && newGroupLink !== prevGroupLink) {
+      try {
+        const { notifySlotCaptainsGroupLink } = require("./services/whatsappService");
+        await notifySlotCaptainsGroupLink({ slotId: slot._id, groupLink: newGroupLink });
+      } catch (waErr) {
+        console.warn("Captain group link notify warning:", waErr.message);
+      }
+    }
 
     res.json({
       success: true,
@@ -3070,6 +3430,30 @@ async function startServer() {
     process.exit(1);
   }
 }
+
+// Global Express error handler (prevents malformed JSON or unhandled route errors from leaking stack traces)
+app.use((err, req, res, next) => {
+  if (err && err.type === "entity.parse.failed") {
+    return res.status(400).json({ success: false, message: "Invalid JSON payload." });
+  }
+  if (err && String(err.message || "").startsWith("Not allowed by CORS")) {
+    return res.status(403).json({ success: false, message: "Origin not allowed by CORS." });
+  }
+  console.error("Unhandled Express error:", err?.message || err);
+  if (res.headersSent) return next(err);
+  return res.status(err?.statusCode || 500).json({
+    success: false,
+    message: "Internal server error.",
+  });
+});
+
+process.on("unhandledRejection", (reason) => {
+  console.error("⚠️ Unhandled Promise Rejection:", reason);
+});
+
+process.on("uncaughtException", (err) => {
+  console.error("⚠️ Uncaught Exception:", err?.message || err);
+});
 
 // Clean shutdown handler
 process.on("SIGINT", async () => {

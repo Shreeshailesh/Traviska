@@ -18,10 +18,10 @@
 .nature-footer-container {
   max-width: 1240px;
   margin: 0 auto;
-  padding: 80px 40px 0;
+  padding: 72px 40px 0;
   display: grid;
-  grid-template-columns: 1.4fr 0.8fr 1fr 1.1fr 1.4fr;
-  gap: 36px;
+  grid-template-columns: 1.45fr 0.78fr 1fr 1.25fr 1.15fr;
+  gap: 28px;
   align-items: start;
   box-sizing: border-box;
 }
@@ -274,6 +274,83 @@
   flex-shrink: 0;
 }
 
+/* ---------- EXPANDED WHATSAPP COMMUNITY BANNER ---------- */
+.footer-community-wrap {
+  max-width: 1240px;
+  margin: 34px auto 8px;
+  padding: 0 40px;
+  box-sizing: border-box;
+}
+
+.footer-community-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  background: #eaf4e2;
+  border: 1px solid #d5e8c6;
+  border-radius: 14px;
+  padding: 14px 22px;
+  box-sizing: border-box;
+}
+
+.footer-community-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.footer-community-wa-icon {
+  color: #1d5b27;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.footer-community-title {
+  font-size: 16px;
+  font-weight: 800;
+  color: #0d2b17;
+  white-space: nowrap;
+}
+
+.footer-community-divider {
+  width: 1px;
+  height: 24px;
+  background: #c7dbb8;
+  flex-shrink: 0;
+}
+
+.footer-community-text {
+  margin: 0;
+  font-size: 13.5px;
+  color: #3f5542;
+  line-height: 1.45;
+  flex: 1;
+}
+
+.footer-community-join-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: #1a471f;
+  color: #ffffff;
+  padding: 10px 22px;
+  border-radius: 999px;
+  text-decoration: none;
+  font-size: 13.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.2s ease, transform 0.2s ease;
+}
+
+.footer-community-join-btn:hover {
+  background: #103215;
+  transform: translateY(-1px);
+}
+
 /* ---------- VERY BOTTOM BAR ---------- */
 
 .nature-footer-bottom-bar {
@@ -328,6 +405,20 @@
     grid-column: span 2;
     max-width: 480px;
   }
+
+  .footer-community-wrap {
+    padding: 0 24px;
+  }
+
+  .footer-community-banner {
+    flex-wrap: wrap;
+    justify-content: center;
+    text-align: center;
+  }
+
+  .footer-community-divider {
+    display: none;
+  }
 }
 
 @media (max-width: 640px) {
@@ -339,6 +430,22 @@
     padding: 50px 20px 0;
     grid-template-columns: 1fr;
     gap: 32px;
+  }
+
+  .footer-community-wrap {
+    padding: 0 20px;
+    margin-top: 28px;
+  }
+
+  .footer-community-banner {
+    flex-direction: column;
+    padding: 16px;
+    gap: 12px;
+  }
+
+  .footer-community-join-btn {
+    width: 100%;
+    justify-content: center;
   }
 
   .nature-footer-bottom-bar {

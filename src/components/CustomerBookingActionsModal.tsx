@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import axios from "axios";
 import { X, AlertTriangle, CalendarClock, CheckCircle2, Loader2, ShieldCheck } from "lucide-react";
 import { API_BASE_URL } from "../api";
+import { usePolicyModal } from "../context/PolicyModalContext";
 
 interface ModalProps {
   mode: "cancel" | "reschedule" | "decision";
@@ -47,6 +48,7 @@ export const CustomerBookingActionsModal: React.FC<ModalProps> = ({
 
   // Decision state
   const [decisionChoice, setDecisionChoice] = useState<"Accept New Date" | "Request 100% Refund" | null>(null);
+  const { openPolicyModal } = usePolicyModal();
 
   useEffect(() => {
     let cancelled = false;
@@ -228,9 +230,18 @@ export const CustomerBookingActionsModal: React.FC<ModalProps> = ({
                       </div>
                     </div>
 
-                    <div style={{ fontSize: "12px", color: "#475569", marginBottom: "12px" }}>
-                      <ShieldCheck size={13} style={{ display: "inline", marginRight: "4px" }} />
-                      <strong>Policy ({preview.policyVersion}):</strong> 15+ days: 90% • 7–14 days: 50% • 72h–7 days: 25% • &lt;72h: 0% refund.
+                    <div style={{ fontSize: "12px", color: "#475569", marginBottom: "12px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
+                      <span>
+                        <ShieldCheck size={13} style={{ display: "inline", marginRight: "4px", verticalAlign: "text-bottom" }} />
+                        <strong>Applied Policy ({preview.policyVersion}):</strong> {preview.tierLabel}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => openPolicyModal("cancellation", { policyVersion: preview.policyVersion })}
+                        style={{ background: "none", border: "none", color: "#15803d", fontWeight: 700, fontSize: "12px", cursor: "pointer", padding: 0, textDecoration: "underline" }}
+                      >
+                        View Full Policy →
+                      </button>
                     </div>
 
                     <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>

@@ -42,6 +42,65 @@ export const CaptainTripDetails: React.FC = () => {
   const [togglingKey, setTogglingKey] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [collectModalBooking, setCollectModalBooking] = useState<any | null>(null);
+  const [collectMode, setCollectMode] = useState<"Cash" | "Captain UPI">("Cash");
+  const [collectNote, setCollectNote] = useState("");
+  const [collectingBusy, setCollectingBusy] = useState(false);
+
+  const partialBalanceBookings = useMemo(() => {
+    const raw = Array.isArray(data?.bookings) ? data.bookings : [];
+    return raw.filter((b: any) => {
+      if (!b) return false;
+      const due =
+        b.outstandingAmount != null
+          ? Number(b.outstandingAmount)
+          : b.paymentStatus === "Paid"
+            ? 0
+            : Math.max(0, Number(b.total || 0) - Number(b.paidAmount || 0));
+      return (
+        b.bookingPaymentState === "Partially Paid" ||
+        due > 0 ||
+        Boolean(b.captainCollection?.collected)
+      );
+    });
+  }, [data]);
+
+  const handleCaptainCollectBalance = async () => {
+    if (!collectModalBooking) return;
+    setCollectingBusy(true);
+    try {
+      const curToken = token || localStorage.getItem("captainToken");
+      const due =
+        collectModalBooking.outstandingAmount != null
+          ? Number(collectModalBooking.outstandingAmount)
+          : Math.max(0, Number(collectModalBooking.total || 0) - Number(collectModalBooking.paidAmount || 0));
+      const res = await fetch(`${API_BASE_URL}/captain/portal/bookings/${collectModalBooking._id}/collect-balance`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(curToken ? { Authorization: `Bearer ${curToken}` } : {}),
+        },
+        body: JSON.stringify({
+          amount: due,
+          collectionMode: collectMode,
+          note: collectNote.trim() || "Collected before boarding",
+        }),
+      });
+      const result = await res.json();
+      if (!res.ok || !result.success) {
+        throw new Error(result.message || "Failed to mark balance collected");
+      }
+      setToastMessage(`Collected ₹${due.toLocaleString("en-IN")} (${collectMode}) from ${collectModalBooking.name} and cleared!`);
+      setTimeout(() => setToastMessage(null), 4000);
+      setCollectModalBooking(null);
+      setCollectNote("");
+      await fetchDetails();
+    } catch (err: any) {
+      setErrorMessage(err?.message || "Failed to record collection");
+    } finally {
+      setCollectingBusy(false);
+    }
+  };
 
   // Group travellers strictly by pickup location - called at top level unconditionally
   const groupedPickups = useMemo(() => {
@@ -545,6 +604,169 @@ export const CaptainTripDetails: React.FC = () => {
         </div>
       </div>
 
+      {/* 0. PARTIAL PAYMENT & BALANCE COLLECTION */}
+      {partialBalanceBookings.length > 0 && (
+        <div className="admin-card" style={{ padding: 0, overflow: "hidden", border: "1px solid #fde68a" }}>
+          <div
+            style={{
+              padding: "14px 18px",
+              background: "#fffbeb",
+              borderBottom: "1px solid #fde68a",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: "8px",
+            }}
+          >
+            <div>
+              <h3 style={{ margin: 0, fontSize: "14.5px", fontWeight: 700, color: "#92400e" }}>
+                Partial Payment &amp; Balance Collection ({partialBalanceBookings.filter((b: any) => Number(b.outstandingAmount || 0) > 0).length} Pending)
+              </h3>
+              <p style={{ margin: "2px 0 0", fontSize: "12px", color: "#b45309" }}>
+                Collect remaining balance at boarding and mark cleared to sync with Admin &amp; your Credits.
+              </p>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column" }}>
+            {partialBalanceBookings.map((b: any) => {
+              const due =
+                b.outstandingAmount != null
+                  ? Number(b.outstandingAmount)
+                  : b.paymentStatus === "Paid"
+                    ? 0
+                    : Math.max(0, Number(b.total || 0) - Number(b.paidAmount || 0));
+              const isCleared = due <= 0 && b.captainCollection?.collected;
+              return (
+                <div
+                  key={b._id}
+                  style={{
+                    padding: "14px 18px",
+                    borderBottom: "1px solid #f1f5f9",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: "12px",
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: "14px", color: "#0f172a" }}>
+                      {b.name} <span style={{ fontSize: "12px", color: "#64748b", fontWeight: 600 }}>({b.bookingCode})</span>
+                    </div>
+                    <div style={{ fontSize: "12px", color: "#475569", marginTop: "2px" }}>
+                      Paid: ₹{Number(b.paidAmount || 0).toLocaleString("en-IN")} • Total: ₹{Number(b.total || 0).toLocaleString("en-IN")} •{" "}
+                      {isCleared ? (
+                        <strong style={{ color: "#166534" }}>
+                          Cleared ({b.captainCollection?.collectionMode} ₹{Number(b.captainCollection?.collectedAmount || 0).toLocaleString("en-IN")})
+                        </strong>
+                      ) : (
+                        <strong style={{ color: "#b45309" }}>Balance Due: ₹{due.toLocaleString("en-IN")}</strong>
+                      )}
+                    </div>
+                  </div>
+
+                  {isCleared ? (
+                    <span
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "5px",
+                        background: "#dcfce7",
+                        color: "#166534",
+                        padding: "5px 12px",
+                        borderRadius: "999px",
+                        fontSize: "12px",
+                        fontWeight: 700,
+                      }}
+                    >
+                      <CheckCircle2 size={14} />
+                      Collected &amp; Cleared
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="admin-btn admin-btn-primary"
+                      onClick={() => {
+                        setCollectModalBooking(b);
+                        setCollectMode("Cash");
+                        setCollectNote("");
+                      }}
+                    >
+                      Collect ₹{due.toLocaleString("en-IN")} &amp; Clear
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Collect Balance Modal */}
+      {collectModalBooking && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(11, 31, 18, 0.7)",
+            zIndex: 99999,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "16px",
+          }}
+        >
+          <div style={{ width: "100%", maxWidth: "420px", background: "#fff", borderRadius: "16px", padding: "20px", border: "1px solid #dce6d8" }}>
+            <h3 style={{ margin: "0 0 6px", fontSize: "17px", fontWeight: 700, color: "#0f172a" }}>
+              Collect Customer Balance
+            </h3>
+            <p style={{ margin: "0 0 14px", fontSize: "13px", color: "#475569" }}>
+              {collectModalBooking.name} ({collectModalBooking.bookingCode}) — Balance Due:{" "}
+              <strong>
+                ₹
+                {(
+                  collectModalBooking.outstandingAmount ??
+                  Math.max(0, Number(collectModalBooking.total || 0) - Number(collectModalBooking.paidAmount || 0))
+                ).toLocaleString("en-IN")}
+              </strong>
+            </p>
+            <div style={{ display: "flex", flexDirection: "column", gap: "10px", marginBottom: "16px" }}>
+              <label style={{ fontSize: "12px", fontWeight: 600, color: "#334155" }}>
+                Collection Mode
+                <select
+                  value={collectMode}
+                  onChange={(e) => setCollectMode(e.target.value as "Cash" | "Captain UPI")}
+                  style={{ width: "100%", marginTop: "4px", padding: "8px 10px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                >
+                  <option value="Cash">Cash</option>
+                  <option value="Captain UPI">Captain UPI</option>
+                </select>
+              </label>
+              <label style={{ fontSize: "12px", fontWeight: 600, color: "#334155" }}>
+                Note (Optional)
+                <input
+                  type="text"
+                  placeholder="e.g. Collected before entering bus"
+                  value={collectNote}
+                  onChange={(e) => setCollectNote(e.target.value)}
+                  style={{ width: "100%", marginTop: "4px", padding: "8px 10px", borderRadius: "8px", border: "1px solid #cbd5e1", boxSizing: "border-box" }}
+                />
+              </label>
+            </div>
+            <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end" }}>
+              <button type="button" className="admin-btn admin-btn-secondary" onClick={() => setCollectModalBooking(null)} disabled={collectingBusy}>
+                Cancel
+              </button>
+              <button type="button" className="admin-btn admin-btn-primary" onClick={handleCaptainCollectBalance} disabled={collectingBusy}>
+                {collectingBusy ? "Saving..." : "Confirm Collected & Cleared"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 1. ATTENDANCE (with checkbox at left end and call button on right end) */}
       <div className="admin-card" style={{ padding: 0, overflow: "hidden" }}>
         <div
@@ -916,13 +1138,24 @@ export const CaptainTripDetails: React.FC = () => {
           <div>
             <div style={{ fontSize: "14px", fontWeight: 700, color: "#0f172a" }}>WhatsApp Link</div>
             <div style={{ fontSize: "11px", color: "#64748b" }}>
-              Expedition community group chat
+              {slot?.whatsappGroupLink
+                ? "Expedition community group chat • Ready to join"
+                : "Expedition community group chat (not added yet)"}
             </div>
           </div>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", fontWeight: 600, color: "#16a34a" }}>
-          <span>Join Chat</span>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "6px",
+            fontSize: "12px",
+            fontWeight: 600,
+            color: slot?.whatsappGroupLink ? "#16a34a" : "#94a3b8",
+          }}
+        >
+          <span>{slot?.whatsappGroupLink ? "Join Chat" : "Pending"}</span>
           <ExternalLink size={15} />
         </div>
       </div>

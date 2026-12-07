@@ -314,6 +314,16 @@
   min-height: 100vh;
   background-color: var(--admin-bg);
   box-sizing: border-box;
+  transition: margin-left 0.25s ease, width 0.25s ease;
+}
+
+.admin-scope.sidebar-collapsed .admin-sidebar {
+  transform: translateX(-100%);
+}
+
+.admin-scope.sidebar-collapsed .admin-main-container {
+  margin-left: 0;
+  width: 100%;
 }
 
 .admin-topbar {

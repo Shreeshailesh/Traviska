@@ -1,7 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
-import { onIdTokenChanged } from "firebase/auth";
 import { API_BASE_URL } from "../api";
-import { auth } from "../firebase";
 
 export interface CaptainPermissions {
   isHead: boolean;
@@ -132,22 +130,6 @@ export const CaptainAuthProvider: React.FC<{ children: React.ReactNode }> = ({ c
     localStorage.removeItem("captainToken");
     localStorage.removeItem("captainUser");
   };
-
-  // Keep Firebase ID token fresh across active sessions
-  useEffect(() => {
-    const unsubscribe = onIdTokenChanged(auth, async (user) => {
-      if (user) {
-        try {
-          const freshToken = await user.getIdToken();
-          setToken(freshToken);
-          localStorage.setItem("captainToken", freshToken);
-        } catch (e) {
-          console.warn("Could not refresh captain token:", e);
-        }
-      }
-    });
-    return () => unsubscribe();
-  }, []);
 
   useEffect(() => {
     if (token) {

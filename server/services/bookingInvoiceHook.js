@@ -5,7 +5,7 @@ const {
 } = require("./invoiceService");
 const { ensureInvoicePdfFile } = require("./pdfService");
 const { sendInvoiceEmail } = require("./emailService");
-const { prepareWhatsAppPreview } = require("./whatsappService");
+const { prepareWhatsAppPreview, sendPartialOrBalanceWhatsApp } = require("./whatsappService");
 
 /**
  * Automatically ensures a verified PaymentEvent, issues/reconciles an Invoice,
@@ -128,14 +128,29 @@ async function issueInvoiceAndNotifyForBooking({
   // Stage 3: Isolated WhatsApp Dispatch (respects optIn + dispatchedEventKeys)
   let whatsappPreview = { status: invoice.whatsappDelivery?.status || "Not Configured" };
   try {
-    whatsappPreview = await prepareWhatsAppPreview({
-      invoice,
-      baseUrl: origin,
-      pdfBuffer,
-      pdfFileName,
-      eventKey: whatsappEventKey,
-      optInConfirmed: Boolean(booking.whatsappOptIn || invoice.whatsappDelivery?.optIn),
-    });
+    if (invoice.paymentStatus === "Partially Paid") {
+      if (booking.whatsappOptIn && !invoice.whatsappDelivery?.optIn) {
+        invoice.whatsappDelivery = invoice.whatsappDelivery || {};
+        invoice.whatsappDelivery.optIn = true;
+        await invoice.save();
+      }
+      whatsappPreview = await sendPartialOrBalanceWhatsApp({
+        invoice,
+        pdfBuffer,
+        pdfFileName,
+        stage: "partial",
+        origin,
+      });
+    } else {
+      whatsappPreview = await prepareWhatsAppPreview({
+        invoice,
+        baseUrl: origin,
+        pdfBuffer,
+        pdfFileName,
+        eventKey: whatsappEventKey,
+        optInConfirmed: Boolean(booking.whatsappOptIn || invoice.whatsappDelivery?.optIn),
+      });
+    }
   } catch (waErr) {
     console.error("Invoice WhatsApp dispatch error:", waErr.message);
     whatsappPreview = { status: "Failed", error: waErr.message };

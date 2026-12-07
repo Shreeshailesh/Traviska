@@ -1,0 +1,725 @@
+/* ==========================================================================
+   TRAVISKA — LUXURY MOTION, 3D DEPTH & TYPOGRAPHY SYSTEM (Public Site Only)
+   Full Implementation of ai-design-skills-main (B1–B11) + Deep Forest Green
+   ========================================================================== */
+
+:root {
+  --lx-bg-deep: #0b1f12;
+  --lx-bg-surface: #112a1a;
+  --lx-bg-elevated: #173723;
+  --lx-bg-ivory: #faf7f0;
+  --lx-border-dark: #254730;
+  --lx-border-ivory: #dce6d8;
+  --lx-accent: #a8e063;
+  --lx-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Skill B2 Spacing Scale Tokens */
+  --spacing-0: 0px;
+  --spacing-25: 2px;
+  --spacing-50: 4px;
+  --spacing-75: 8px;
+  --spacing-100: 12px;
+  --spacing-200: 16px;
+  --spacing-300: 24px;
+  --spacing-400: 32px;
+  --spacing-500: 40px;
+  --spacing-600: 48px;
+  --spacing-700: 64px;
+  --spacing-800: 80px;
+  --spacing-900: 96px;
+}
+
+/* ==========================================================================
+   SKILL B1: NAMED TYPOGRAPHY SCALE CLASSES (Manrope, No Italics, <= 700)
+   ========================================================================== */
+.heading-1 { font-size: clamp(40px, 5.5vw, 60px); line-height: 1.04; font-weight: 600; font-style: normal; text-wrap: balance; }
+.heading-2 { font-size: clamp(32px, 4.4vw, 48px); line-height: 1.08; font-weight: 600; font-style: normal; text-wrap: balance; }
+.heading-3 { font-size: clamp(28px, 3.6vw, 36px); line-height: 1.12; font-weight: 600; font-style: normal; text-wrap: balance; }
+.heading-4 { font-size: clamp(24px, 3vw, 30px); line-height: 1.2; font-weight: 600; font-style: normal; text-wrap: balance; }
+.heading-5 { font-size: 24px; line-height: 32px; font-weight: 600; font-style: normal; text-wrap: balance; }
+.heading-6 { font-size: 20px; line-height: 28px; font-weight: 600; font-style: normal; text-wrap: balance; }
+
+.title-1 { font-size: 20px; line-height: 28px; font-weight: 500; font-style: normal; }
+.title-2 { font-size: 18px; line-height: 28px; font-weight: 500; font-style: normal; }
+.title-3 { font-size: 16px; line-height: 24px; font-weight: 500; font-style: normal; }
+.title-4 { font-size: 14px; line-height: 20px; font-weight: 500; font-style: normal; }
+.title-5 { font-size: 12px; line-height: 16px; font-weight: 500; font-style: normal; }
+
+.body-1 { font-size: 16px; line-height: 24px; font-weight: 600; font-style: normal; text-wrap: pretty; }
+.body-2 { font-size: 16px; line-height: 24px; font-weight: 500; font-style: normal; text-wrap: pretty; }
+.body-3 { font-size: 16px; line-height: 24px; font-weight: 400; font-style: normal; text-wrap: pretty; }
+.body-4 { font-size: 14px; line-height: 20px; font-weight: 600; font-style: normal; text-wrap: pretty; }
+.body-5 { font-size: 14px; line-height: 20px; font-weight: 500; font-style: normal; text-wrap: pretty; }
+.body-6 { font-size: 14px; line-height: 20px; font-weight: 400; font-style: normal; text-wrap: pretty; }
+
+.button-lg { font-size: 18px; line-height: 28px; font-weight: 600; font-style: normal; }
+.button-md { font-size: 16px; line-height: 24px; font-weight: 600; font-style: normal; }
+.button-sm { font-size: 14px; line-height: 20px; font-weight: 600; font-style: normal; }
+.button-xsm { font-size: 12px; line-height: 16px; font-weight: 600; font-style: normal; }
+
+.caption-1 { font-size: 14px; line-height: 20px; font-weight: 500; font-style: normal; }
+.caption-2 { font-size: 14px; line-height: 20px; font-weight: 400; font-style: normal; }
+.caption-3 { font-size: 12px; line-height: 16px; font-weight: 600; font-style: normal; }
+.caption-4 { font-size: 12px; line-height: 16px; font-weight: 500; font-style: normal; }
+.caption-5 { font-size: 12px; line-height: 16px; font-weight: 400; font-style: normal; }
+
+/* 3D Architectural Page-Opening Transition (Public Routes Only) */
+.lx-page-enter {
+  animation: lxPageReveal 850ms var(--lx-ease) both;
+  transform-origin: center top;
+  will-change: transform, opacity;
+}
+
+@keyframes lxPageReveal {
+  from {
+    opacity: 0;
+    transform: perspective(1200px) translate3d(0, 42px, -70px) rotateX(3.5deg) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(1200px) translate3d(0, 0, 0) rotateX(0deg) scale(1);
+  }
+}
+
+/* Luxury Forest Curtain Wipe on Initial Page Open */
+.lx-intro-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  background: #0b1f12;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  pointer-events: none;
+  animation: lxCurtainLift 950ms var(--lx-ease) 420ms forwards;
+}
+
+.lx-intro-curtain-brand {
+  color: #ffffff;
+  font-family: "Manrope", "Outfit", system-ui, sans-serif;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 6px;
+  animation: lxCurtainText 450ms var(--lx-ease) both;
+}
+
+.lx-intro-curtain-sub {
+  color: #a8e063;
+  font-family: "Manrope", "Outfit", system-ui, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+}
+
+@keyframes lxCurtainText {
+  from { opacity: 0; transform: translate3d(0, 12px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes lxCurtainLift {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -100%, 0);
+    visibility: hidden;
+  }
+}
+
+/* Subtle Top Scroll Progress Hairline */
+.lx-scroll-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 3px;
+  background: var(--lx-accent);
+  transform-origin: left center;
+  transform: scaleX(0);
+  z-index: 1100;
+  pointer-events: none;
+  opacity: 0.95;
+}
+
+/* ==========================================================================
+   HERO CHOREOGRAPHED 3D OPENING & FLOATING PILLS
+   ========================================================================== */
+.lx-hero-depth {
+  animation: lxHeroScale 1600ms var(--lx-ease) both;
+}
+
+@keyframes lxHeroScale {
+  from {
+    transform: scale(1.07);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+.lx-hero-stagger-1 { animation: lxHeroRise 720ms var(--lx-ease) 100ms both; }
+.lx-hero-stagger-2 { animation: lxHeroRise 760ms var(--lx-ease) 200ms both; }
+.lx-hero-stagger-3 { animation: lxHeroRise 760ms var(--lx-ease) 300ms both; }
+.lx-hero-stagger-4 { animation: lxHeroRise 760ms var(--lx-ease) 400ms both; }
+.lx-hero-stagger-5 { animation: lxHeroRise 780ms var(--lx-ease) 500ms both; }
+
+@keyframes lxHeroRise {
+  from {
+    opacity: 0;
+    transform: perspective(1000px) translate3d(0, 32px, -30px) rotateX(4deg);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(1000px) translate3d(0, 0, 0) rotateX(0deg);
+  }
+}
+
+.lx-hero-proof-pills {
+  margin-top: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.lx-hero-proof-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: 9999px;
+  background: rgba(11, 31, 18, 0.72);
+  border: 1px solid rgba(168, 224, 99, 0.32);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #eef5ef;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  transition:
+    transform 350ms var(--lx-ease),
+    border-color 300ms var(--lx-ease);
+}
+
+.lx-hero-proof-pill:hover {
+  transform: perspective(600px) translate3d(0, -3px, 12px);
+  border-color: #a8e063;
+}
+
+.lx-hero-proof-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: #a8e063;
+}
+
+/* ==========================================================================
+   SCROLL REVEAL & 3D SPECULAR TILT CARD ENGINE
+   ========================================================================== */
+.lx-reveal {
+  opacity: 0;
+  transform: perspective(1100px) translate3d(0, 32px, -24px) rotateX(2.5deg);
+  transition:
+    opacity 720ms var(--lx-ease),
+    transform 720ms var(--lx-ease);
+  will-change: opacity, transform;
+}
+
+.lx-reveal.is-visible {
+  opacity: 1;
+  transform: perspective(1100px) translate3d(0, 0, 0) rotateX(0deg);
+}
+
+.lx-tilt-card {
+  position: relative;
+  transform-style: preserve-3d;
+  transition:
+    transform 450ms var(--lx-ease),
+    box-shadow 450ms var(--lx-ease),
+    border-color 300ms var(--lx-ease);
+  will-change: transform;
+  --lx-glare-x: 50%;
+  --lx-glare-y: 50%;
+  --lx-glare-opacity: 0;
+}
+
+.lx-tilt-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 4;
+  background: radial-gradient(
+    420px circle at var(--lx-glare-x) var(--lx-glare-y),
+    rgba(168, 224, 99, 0.16),
+    rgba(255, 255, 255, 0.06) 35%,
+    transparent 70%
+  );
+  opacity: var(--lx-glare-opacity);
+  transition: opacity 350ms var(--lx-ease);
+}
+
+/* ==========================================================================
+   TOP-LEVEL 3D MAGNETIC & SPECULAR BUTTON SYSTEM (Public & Dashboard)
+   ========================================================================== */
+.lx-magnetic-wrap {
+  display: inline-block;
+  transition: transform 350ms var(--lx-ease);
+  will-change: transform;
+}
+
+.lx-tactile-btn,
+.hero-cta,
+.nature-card-btn,
+.popular-view-all-btn,
+.trip-info-btn,
+.trips-filter-pill,
+.trips-console-pill,
+.trips-console-cta,
+.trips-btn-lime,
+.reset-filter-btn,
+.dash-btn-explore,
+.dash-btn-bookings,
+.dash-btn-edit-profile,
+.dash-btn-browse,
+.dash-btn-action-pill,
+.dash-btn-outline-green,
+.dash-btn-solid-green,
+.dash-btn-save,
+.nav-login-btn,
+.search-submit-btn,
+.tc-primary-cta,
+.tc-submit-btn,
+.booking-submit-btn {
+  position: relative;
+  overflow: hidden;
+  transform-style: preserve-3d;
+  transition:
+    transform 360ms var(--lx-ease),
+    background-color 300ms var(--lx-ease),
+    border-color 300ms var(--lx-ease),
+    color 300ms var(--lx-ease),
+    box-shadow 360ms var(--lx-ease) !important;
+}
+
+/* Specular 3D Light Sheen Sweep Across Buttons */
+.hero-cta::after,
+.nature-card-btn::after,
+.popular-view-all-btn::after,
+.trip-info-btn::after,
+.dash-btn-explore::after,
+.dash-btn-bookings::after,
+.dash-btn-browse::after,
+.dash-btn-solid-green::after,
+.dash-btn-save::after,
+.nav-login-btn::after,
+.tc-primary-cta::after,
+.tc-submit-btn::after,
+.booking-submit-btn::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 45%;
+  height: 100%;
+  background: linear-gradient(
+    110deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.28) 50%,
+    transparent 100%
+  );
+  transform: translate3d(-160%, 0, 0) skewX(-20deg);
+  transition: transform 650ms var(--lx-ease);
+  pointer-events: none;
+}
+
+.hero-cta:hover::after,
+.nature-card-btn:hover::after,
+.popular-view-all-btn:hover::after,
+.trip-info-btn:hover::after,
+.dash-btn-explore:hover::after,
+.dash-btn-bookings:hover::after,
+.dash-btn-browse:hover::after,
+.dash-btn-solid-green:hover::after,
+.dash-btn-save:hover::after,
+.nav-login-btn:hover::after,
+.tc-primary-cta:hover::after,
+.tc-submit-btn:hover::after,
+.booking-submit-btn:hover::after {
+  transform: translate3d(280%, 0, 0) skewX(-20deg);
+}
+
+.hero-cta:hover,
+.nature-card-btn:hover,
+.popular-view-all-btn:hover,
+.trip-info-btn:hover,
+.dash-btn-explore:hover,
+.dash-btn-bookings:hover,
+.dash-btn-edit-profile:hover,
+.dash-btn-browse:hover,
+.dash-btn-action-pill:hover,
+.dash-btn-outline-green:hover,
+.dash-btn-solid-green:hover,
+.dash-btn-save:hover,
+.tc-primary-cta:hover,
+.tc-submit-btn:hover,
+.booking-submit-btn:hover {
+  transform: perspective(700px) translate3d(0, -3px, 8px) rotateX(2deg) !important;
+}
+
+.lx-tactile-btn:active,
+.hero-cta:active,
+.nature-card-btn:active,
+.popular-view-all-btn:active,
+.trip-info-btn:active,
+.trips-filter-pill:active,
+.dash-btn-explore:active,
+.dash-btn-bookings:active,
+.dash-btn-edit-profile:active,
+.dash-btn-browse:active,
+.dash-btn-action-pill:active,
+.dash-btn-outline-green:active,
+.dash-btn-solid-green:active,
+.dash-btn-save:active {
+  transform: scale(0.97) translate3d(0, 1px, 0) !important;
+}
+
+/* Arrow & Icon Micro-Motion inside 3D Buttons */
+.hero-cta svg,
+.nature-card-btn svg,
+.popular-view-all-btn svg,
+.trip-info-btn svg,
+.dash-btn-explore svg,
+.dash-btn-browse svg {
+  transition: transform 320ms var(--lx-ease);
+}
+
+.hero-cta:hover svg,
+.nature-card-btn:hover svg,
+.popular-view-all-btn:hover svg,
+.trip-info-btn:hover svg,
+.dash-btn-explore:hover svg,
+.dash-btn-browse:hover svg {
+  transform: translate3d(4px, 0, 0);
+}
+
+/* Skill B9 Focus Ring Accessibility */
+.hero-cta:focus-visible,
+.nature-card-btn:focus-visible,
+.popular-view-all-btn:focus-visible,
+.trip-info-btn:focus-visible,
+.trips-filter-pill:focus-visible,
+.dash-btn-explore:focus-visible,
+.dash-btn-bookings:focus-visible,
+.dash-btn-edit-profile:focus-visible,
+.dash-btn-browse:focus-visible,
+.dash-btn-action-pill:focus-visible,
+.lx-faq-btn:focus-visible {
+  outline: 2px solid var(--lx-accent);
+  outline-offset: 3px;
+}
+
+/* Word-by-word Tagline Reveal Section (B11) */
+.lx-tagline-band {
+  background: var(--lx-bg-deep);
+  color: #ffffff;
+  padding: 72px 32px 64px;
+  border-top: none;
+  border-bottom: none;
+  font-family: "Manrope", "Outfit", system-ui, sans-serif;
+}
+
+.lx-tagline-inner {
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+.lx-tagline-eyebrow {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--lx-accent);
+  margin: 0 0 16px;
+}
+
+.lx-tagline-copy {
+  margin: 0;
+  font-size: clamp(30px, 4.4vw, 48px);
+  line-height: 1.18;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.lx-tagline-word {
+  display: inline-block;
+  margin-right: 0.26em;
+  color: #ffffff;
+  opacity: 0.26;
+  transition: opacity 500ms var(--lx-ease);
+}
+
+.lx-tagline-word.lit {
+  opacity: 1;
+}
+
+.lx-tagline-word.accent.lit {
+  color: var(--lx-accent);
+}
+
+/* Accessible Skip-to-Content Link (B10) */
+.lx-skip-link {
+  position: fixed;
+  top: -80px;
+  left: 16px;
+  z-index: 2000;
+  background: #0b1f12;
+  color: #a8e063;
+  border: 2px solid #a8e063;
+  border-radius: 9999px;
+  padding: 8px 18px;
+  font-family: "Manrope", system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: transform 250ms var(--lx-ease);
+}
+
+.lx-skip-link:focus {
+  transform: translate3d(0, 96px, 0);
+  outline: none;
+}
+
+/* ==========================================================================
+   3-STEP HOW TRAVISKA WORKS SECTION (A2 / B2 / B3)
+   ========================================================================== */
+.lx-steps-band {
+  background: var(--lx-bg-deep);
+  color: #ffffff;
+  padding: var(--spacing-700) var(--spacing-400) var(--spacing-800);
+  border-top: none;
+  border-bottom: none;
+  font-family: "Manrope", "Outfit", system-ui, sans-serif;
+}
+
+.lx-band-container {
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+.lx-band-eyebrow {
+  margin: 0 0 var(--spacing-75);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--lx-accent);
+}
+
+.lx-band-heading {
+  margin: 0 0 var(--spacing-100);
+  font-size: clamp(28px, 3.6vw, 36px);
+  line-height: 40px;
+  font-weight: 600;
+  color: #ffffff;
+  text-wrap: balance;
+}
+
+.lx-band-sub {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  color: #b8c9bc;
+  max-width: 620px;
+  text-wrap: pretty;
+}
+
+.lx-steps-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--spacing-300);
+  margin-top: var(--spacing-500);
+}
+
+.lx-step-card {
+  background: var(--lx-bg-surface);
+  border: 1px solid var(--lx-border-dark);
+  border-radius: 24px;
+  padding: var(--spacing-300);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-100);
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.lx-step-card:hover {
+  border-color: rgba(168, 224, 99, 0.55);
+  box-shadow: 0 22px 44px rgba(0, 0, 0, 0.32);
+}
+
+/* Nested radius formula (B3): outer 24px - 16px internal visual gap = 8px */
+.lx-step-num {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--lx-bg-elevated);
+  border: 1px solid var(--lx-border-dark);
+  color: var(--lx-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.lx-step-title {
+  margin: 0;
+  font-size: 18px;
+  line-height: 28px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.lx-step-desc {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: #b8c9bc;
+  text-wrap: pretty;
+}
+
+/* ==========================================================================
+   FAQ ACCORDION SECTION (A2 / AEO)
+   ========================================================================== */
+.lx-faq-band {
+  background: var(--lx-bg-ivory);
+  color: #102a17;
+  padding: var(--spacing-800) var(--spacing-400);
+  border-top: 1px solid var(--lx-border-ivory);
+  font-family: "Manrope", "Outfit", system-ui, sans-serif;
+}
+
+.lx-faq-list {
+  margin-top: var(--spacing-400);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-200);
+}
+
+.lx-faq-item {
+  background: #ffffff;
+  border: 1px solid var(--lx-border-ivory);
+  border-radius: 16px;
+  overflow: hidden;
+  transition:
+    transform 350ms var(--lx-ease),
+    border-color 300ms var(--lx-ease),
+    box-shadow 350ms var(--lx-ease);
+}
+
+.lx-faq-item:hover {
+  transform: perspective(900px) translate3d(0, -2px, 4px);
+  border-color: #b4d4a4;
+  box-shadow: 0 10px 24px rgba(11, 31, 18, 0.06);
+}
+
+.lx-faq-item.open {
+  border-color: #79b45e;
+  box-shadow: 0 12px 28px rgba(11, 31, 18, 0.08);
+}
+
+.lx-faq-btn {
+  width: 100%;
+  min-height: 56px;
+  padding: var(--spacing-200) var(--spacing-300);
+  background: transparent;
+  border: none;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-100);
+  cursor: pointer;
+  color: #102a17;
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.lx-faq-answer {
+  padding: 0 var(--spacing-300) var(--spacing-200);
+  font-size: 14px;
+  line-height: 20px;
+  color: #46604d;
+  margin: 0;
+  text-wrap: pretty;
+}
+
+@media (max-width: 900px) {
+  .lx-steps-grid,
+  .lx-faq-list {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .lx-steps-band,
+  .lx-faq-band,
+  .lx-tagline-band {
+    padding: var(--spacing-700) var(--spacing-200);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lx-page-enter,
+  .lx-hero-depth,
+  .lx-hero-stagger-1,
+  .lx-hero-stagger-2,
+  .lx-hero-stagger-3,
+  .lx-hero-stagger-4,
+  .lx-hero-stagger-5,
+  .lx-curtain-top,
+  .lx-curtain-bottom,
+  .lx-curtain-center,
+  .lx-curtain-ring {
+    animation: none;
+    transform: none;
+  }
+
+  .lx-intro-curtain {
+    display: none;
+  }
+
+  .lx-reveal {
+    opacity: 1;
+    transform: none;
+    transition: opacity 250ms ease;
+  }
+
+  .lx-tagline-word {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+
+  .lx-tactile-btn,
+  .lx-tilt-card,
+  .lx-magnetic-wrap {
+    transition: none !important;
+    transform: none !important;
+  }
+}

@@ -28,7 +28,6 @@ import { API_BASE_URL } from "../api";
 import TripDetailSections from "../components/TripDetailSections";
 import {
   TitleBrush,
-  BannerWaveSeparator,
 } from "../components/HomeIllustrations";
 import "./TripDetails.css";
 
@@ -79,14 +78,24 @@ function TripDetails() {
 
   // Enquiry Modal State
   const [isEnquireModalOpen, setIsEnquireModalOpen] = useState(false);
+  const enquiryNameInputRef = useRef<HTMLInputElement | null>(null);
   const [enquireForm, setEnquireForm] = useState({
     name: "",
     email: "",
     phone: "",
+    preferredDate: "",
     notes: "",
   });
   const [isSubmittingEnquiry, setIsSubmittingEnquiry] = useState(false);
   const [enquirySuccessId, setEnquirySuccessId] = useState<string | null>(null);
+
+  const openEnquiryModal = () => {
+    setEnquirySuccessId(null);
+    setIsEnquireModalOpen(true);
+    window.setTimeout(() => {
+      enquiryNameInputRef.current?.focus();
+    }, 80);
+  };
 
   const handleEnquirySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -105,7 +114,7 @@ function TripDetails() {
         tripId: trip?._id,
         tripTitle: trip?.title,
         slotId: selectedSlot || undefined,
-        departureDate: matchedSlot?.date || "",
+        departureDate: enquireForm.preferredDate || matchedSlot?.date || "",
         numTravelers: travellers,
         budget: totalPrice,
         notes: enquireForm.notes,
@@ -114,7 +123,7 @@ function TripDetails() {
 
       if (res.data.success) {
         setEnquirySuccessId(res.data.enquiryId);
-        setEnquireForm({ name: "", email: "", phone: "", notes: "" });
+        setEnquireForm({ name: "", email: "", phone: "", preferredDate: "", notes: "" });
       }
     } catch (err: any) {
       alert(err.response?.data?.message || "Failed to submit enquiry. Please try again.");
@@ -489,47 +498,48 @@ function TripDetails() {
         jsonLd={tripJsonLd}
       />
       {/* ============================================================
-          1. HERO BANNER WITH BACK BUTTON, TITLE, LOCATION & STARTING PRICE
-          ============================================================ */}
-      <section className="trip-hero-banner">
-        <img
-          src={trip.image || FALLBACK_MOMENTS[0]}
-          alt={trip.title}
-          className="trip-banner-bg"
-        />
-        <div className="trip-banner-overlay" />
-
-        <div className="trip-banner-inner">
-          <Link to="/trips" className="trip-back-pill">
-            <ArrowLeft size={16} />
-            <span>Back to Trips</span>
-          </Link>
-
-          <div className="trip-banner-header-row">
-            <div>
-              <h1 className="trip-banner-title">{trip.title}</h1>
-              <div className="trip-banner-location">
-                <MapPin size={17} className="banner-pin-icon" />
-                <span>{trip.location || "Scenic Expedition"}</span>
-              </div>
-            </div>
-
-            <div className="trip-banner-starting-pill">
-              <span>Starting from ₹{unitPrice.toLocaleString("en-IN")}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Soft undulating wave separator cutting into warm cream */}
-        <BannerWaveSeparator />
-      </section>
-
-      {/* ============================================================
-          2. MAIN CONTENT (2-COLUMN LAYOUT: CONTENT + STICKY BOOKING)
+          MAIN CONTENT (HERO + 2-COL SUBGRID ON LEFT, STICKY BOOKING ON RIGHT)
           ============================================================ */}
       <div className="trip-main-container">
         {/* LEFT COLUMN */}
         <div className="trip-left-column">
+          {/* 1. ROUNDED HERO CARD */}
+          <section className="trip-hero-banner">
+            <img
+              src={trip.image || FALLBACK_MOMENTS[0]}
+              alt={trip.title}
+              className="trip-banner-bg"
+            />
+            <div className="trip-banner-overlay" />
+
+            <div className="trip-banner-inner lx-hero-stagger-1">
+              <Link to="/trips" className="trip-back-pill">
+                <ArrowLeft size={16} />
+                <span>Back to Trips</span>
+              </Link>
+
+              <div className="trip-banner-header-row">
+                <div className="lx-hero-stagger-2">
+                  <div className="trip-banner-location">
+                    <MapPin size={15} className="banner-pin-icon" />
+                    <span>{trip.location || "Scenic Expedition"}</span>
+                  </div>
+                  <h1 className="trip-banner-title">{trip.title}</h1>
+                  {trip.duration && (
+                    <div className="trip-banner-duration">{trip.duration}</div>
+                  )}
+                </div>
+
+                <div className="trip-banner-starting-pill lx-hero-stagger-3">
+                  <span>Starting from ₹{unitPrice.toLocaleString("en-IN")}</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* 2. 2-COLUMN CONTENT SUB-GRID */}
+          <div className="trip-content-subgrid">
+            <div className="trip-subcol-stack">
           {/* CARD 1: ABOUT THIS TRIP */}
           <div className="trip-card-box">
             <div className="card-box-header">
@@ -616,7 +626,11 @@ function TripDetails() {
                             isSoldOut ? "sold" : ""
                           }`}
                         >
-                          {isSoldOut ? "Sold Out" : "Available for booking"}
+                          {isSoldOut
+                            ? "Sold Out"
+                            : typeof slot.totalSlots === "number"
+                            ? `Available • ${Math.max(0, Number(slot.totalSlots) - Number(slot.bookedSlots || 0))} seats left`
+                            : "Available for booking"}
                         </span>
                       </div>
 
@@ -629,7 +643,9 @@ function TripDetails() {
               )}
             </div>
           </div>
+            </div>
 
+            <div className="trip-subcol-stack">
           {/* CARD 3: TRIP HIGHLIGHTS */}
           <div className="trip-card-box">
             <div className="card-box-header">
@@ -669,7 +685,7 @@ function TripDetails() {
                 }`}
                 onClick={() => setActiveTab("overview")}
               >
-                Overview &amp; Highlights
+                Overview
               </button>
               <button
                 type="button"
@@ -725,7 +741,18 @@ function TripDetails() {
               {activeTab === "itinerary" && (
                 <div className="tab-pane">
                   {trip.itinerary?.trim() ? (
-                    <p style={{ whiteSpace: "pre-line" }}>{trip.itinerary}</p>
+                    <div className="trip-itinerary-timeline">
+                      {trip.itinerary
+                        .split("\n")
+                        .map((line: string) => line.trim())
+                        .filter(Boolean)
+                        .map((line: string, idx: number) => (
+                          <div key={idx} className="trip-timeline-item">
+                            <div className="trip-timeline-dot">{idx + 1}</div>
+                            <div className="trip-timeline-body">{line}</div>
+                          </div>
+                        ))}
+                    </div>
                   ) : (
                     <p>Detailed day-by-day itinerary will be shared upon booking confirmation.</p>
                   )}
@@ -798,6 +825,8 @@ function TripDetails() {
               )}
             </div>
           </div>
+            </div>
+          </div>
         </div>
 
         {/* RIGHT COLUMN: STICKY BOOKING WIDGET */}
@@ -868,33 +897,18 @@ function TripDetails() {
 
             <button
               type="button"
-              onClick={() => {
-                setEnquirySuccessId(null);
-                setIsEnquireModalOpen(true);
-              }}
-              style={{
-                width: "100%",
-                marginTop: "10px",
-                padding: "11px 16px",
-                background: "rgba(168, 224, 99, 0.08)",
-                border: "1px solid rgba(168, 224, 99, 0.3)",
-                borderRadius: "14px",
-                color: "#a8e063",
-                fontSize: "13.5px",
-                fontWeight: "700",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: "8px",
-                cursor: "pointer",
-                transition: "all 0.2s ease",
-              }}
-              onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(168, 224, 99, 0.16)")}
-              onMouseLeave={(e) => (e.currentTarget.style.background = "rgba(168, 224, 99, 0.08)")}
+              className="trip-enquire-btn"
+              onClick={openEnquiryModal}
             >
               <MessageCircle size={16} />
               <span>Ask Questions / Custom Dates</span>
             </button>
+
+            <div className="booking-widget-trust-note">
+              <span>Instant Confirmation</span>
+              <span>•</span>
+              <span>Verified Trip Captains</span>
+            </div>
 
             <div className="booking-trust-badge">
               <ShieldCheck size={16} className="trust-shield-icon" />
@@ -907,17 +921,27 @@ function TripDetails() {
       {/* ============================================================
           3. TRAVEL POLICIES & GUIDELINES (ACCORDION STACK - IMAGE 1)
           ============================================================ */}
-      <TripDetailSections
-        safetyInformation={
-          globalSections?.safetyInformation || trip?.safetyInformation
-        }
-        cancellationPolicy={
-          globalSections?.cancellationPolicy || trip?.cancellationPolicy
-        }
-        termsAndConditions={
-          globalSections?.termsAndConditions || trip?.termsAndConditions
-        }
-      />
+      {(() => {
+        const hasSectionItems = (sec: any) =>
+          Boolean(
+            sec &&
+              sec.enabled !== false &&
+              Array.isArray(sec.items) &&
+              sec.items.some((it: any) => String(it?.heading || it?.description || "").trim().length > 0)
+          );
+        const pickSection = (tripSec: any, globalSec: any) =>
+          hasSectionItems(tripSec) ? tripSec : hasSectionItems(globalSec) ? globalSec : undefined;
+
+        return (
+          <TripDetailSections
+            safetyInformation={pickSection(trip?.safetyInformation, globalSections?.safetyInformation)}
+            whyChooseUs={pickSection(trip?.whyChooseUs, globalSections?.whyChooseUs)}
+            cancellationPolicy={pickSection(trip?.cancellationPolicy, globalSections?.cancellationPolicy)}
+            termsAndConditions={pickSection(trip?.termsAndConditions, globalSections?.termsAndConditions)}
+            importantNotes={pickSection(trip?.importantNotes, globalSections?.importantNotes)}
+          />
+        );
+      })()}
 
       {/* ============================================================
           4. MOMENTS FROM THE JOURNEY (CAROUSEL - IMAGE 3)
@@ -1018,6 +1042,7 @@ function TripDetails() {
             padding: "16px",
             backgroundColor: "rgba(0, 0, 0, 0.75)",
             backdropFilter: "blur(4px)",
+            overflowY: "auto",
           }}
           onClick={(e) => {
             if (e.target === e.currentTarget) setIsEnquireModalOpen(false);
@@ -1027,10 +1052,11 @@ function TripDetails() {
             style={{
               width: "100%",
               maxWidth: "500px",
+              maxHeight: "90vh",
+              overflowY: "auto",
               background: "#0d1b11",
               border: "1px solid rgba(168, 224, 99, 0.3)",
               borderRadius: "20px",
-              overflow: "hidden",
               boxShadow: "0 25px 50px rgba(0,0,0,0.5)",
               color: "#ffffff",
               display: "flex",
@@ -1070,6 +1096,7 @@ function TripDetails() {
                   alignItems: "center",
                   justifyContent: "center",
                   cursor: "pointer",
+                  flexShrink: 0,
                 }}
               >
                 <X size={16} />
@@ -1111,6 +1138,7 @@ function TripDetails() {
                       Your Full Name *
                     </label>
                     <input
+                      ref={enquiryNameInputRef}
                       type="text"
                       required
                       value={enquireForm.name}
@@ -1178,6 +1206,30 @@ function TripDetails() {
                         }}
                       />
                     </div>
+                  </div>
+
+                  <div>
+                    <label style={{ display: "block", fontSize: "12px", fontWeight: "700", color: "#cbd5e1", marginBottom: "4px" }}>
+                      Preferred Travel Date (Calendar)
+                    </label>
+                    <input
+                      type="date"
+                      min={new Date().toISOString().split("T")[0]}
+                      value={enquireForm.preferredDate}
+                      onChange={(e) => setEnquireForm({ ...enquireForm, preferredDate: e.target.value })}
+                      style={{
+                        width: "100%",
+                        padding: "10px 14px",
+                        borderRadius: "10px",
+                        background: "rgba(0,0,0,0.4)",
+                        border: "1px solid rgba(255,255,255,0.15)",
+                        color: "#ffffff",
+                        fontSize: "13px",
+                        boxSizing: "border-box",
+                        outline: "none",
+                        colorScheme: "dark",
+                      }}
+                    />
                   </div>
 
                   <div>
@@ -1258,6 +1310,26 @@ function TripDetails() {
           </div>
         </div>
       )}
+
+      {/* Mobile Sticky Bottom Booking Bar */}
+      <div className="trip-mobile-sticky-bar">
+        <div className="trip-mobile-price-col">
+          <span className="trip-mobile-price-label">
+            ₹{unitPrice.toLocaleString("en-IN")} × {travellers} {travellers === 1 ? "person" : "people"}
+          </span>
+          <strong className="trip-mobile-price-total">
+            ₹{totalPrice.toLocaleString("en-IN")}
+          </strong>
+        </div>
+        <button
+          type="button"
+          className="trip-mobile-book-btn"
+          onClick={handleBooking}
+        >
+          <span>Book Now</span>
+          <ArrowRight size={17} />
+        </button>
+      </div>
     </div>
   );
 }

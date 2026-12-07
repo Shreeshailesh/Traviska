@@ -95,34 +95,11 @@
   contain: layout paint;
 }
 
-/* Soft Edge Fade Mask (High-end cinematic infinity fade) */
 .gallery-row-container {
   position: relative;
   width: 100%;
   overflow: hidden;
   padding: 6px 0;
-  contain: layout paint;
-}
-
-.gallery-row-container::before,
-.gallery-row-container::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: clamp(28px, 7vw, 110px);
-  z-index: 2;
-  pointer-events: none;
-}
-
-.gallery-row-container::before {
-  left: 0;
-  background: linear-gradient(to right, #ffffff 15%, rgba(255, 255, 255, 0) 100%);
-}
-
-.gallery-row-container::after {
-  right: 0;
-  background: linear-gradient(to left, #ffffff 15%, rgba(255, 255, 255, 0) 100%);
 }
 
 /* Hardware accelerated flex track */
@@ -198,8 +175,8 @@
   animation-fill-mode: forwards;
 }
 
-/* Pause animation on hover */
-.gallery-row-container:hover .gallery-marquee-track {
+/* Pause animation ONLY when a card is clicked (lightbox open), never on hover or page scroll */
+.gallery-marquee-track.is-paused {
   animation-play-state: paused;
   -webkit-animation-play-state: paused;
 }
@@ -306,9 +283,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  background: rgba(13, 43, 23, 0.7);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(11, 31, 18, 0.86);
   color: #ffffff;
   padding: 4px 10px;
   border-radius: 20px;
@@ -340,9 +315,8 @@
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.22);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: rgba(11, 31, 18, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   display: flex;
   align-items: center;
   justify-content: center;

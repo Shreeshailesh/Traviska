@@ -153,7 +153,17 @@ export default function CustomerLogin() {
       const userCredential = await signInWithPopup(auth, googleProvider);
       const idToken = await userCredential.user.getIdToken();
 
-      await completeBackendLogin(idToken, userCredential.user.displayName || "");
+      const meta = userCredential.user.metadata;
+      const isFirstGoogleSignIn =
+        Boolean(meta?.creationTime && meta?.lastSignInTime) &&
+        Math.abs(new Date(meta.lastSignInTime!).getTime() - new Date(meta.creationTime!).getTime()) < 15000;
+
+      const loginData = await completeBackendLogin(idToken, userCredential.user.displayName || "");
+      if (isFirstGoogleSignIn || loginData?.isNewCustomer || loginData?.customer?.isNewCustomer) {
+        sessionStorage.setItem("traviska:isNewUserSession", "true");
+      } else {
+        sessionStorage.removeItem("traviska:isNewUserSession");
+      }
 
       const redirectUrl = searchParams.get("redirect") || "/customer/dashboard";
       navigate(redirectUrl, { replace: true });
@@ -190,6 +200,7 @@ export default function CustomerLogin() {
       const idToken = await userCredential.user.getIdToken();
 
       const backendData = await completeBackendLogin(idToken);
+      sessionStorage.removeItem("traviska:isNewUserSession");
 
       // Check if email needs verification
       if (!userCredential.user.emailVerified && !backendData.customer?.isEmailVerified) {
@@ -285,6 +296,7 @@ export default function CustomerLogin() {
       // 4. Register with backend and get session token
       const idToken = await userCredential.user.getIdToken();
       await completeBackendLogin(idToken, cleanName);
+      sessionStorage.setItem("traviska:isNewUserSession", "true");
 
       setSuccessMessage(
         `Account created successfully! We've sent a verification email to ${cleanEmail}. Please check your inbox.`

@@ -14,6 +14,7 @@ import EditTrip from "../admin/pages/EditTrip";
 import DetailedSections from "../admin/pages/DetailedSections";
 import Customers from "../admin/pages/Customers";
 import InvoicesPage from "../admin/pages/Invoices";
+import PaymentsPage from "../admin/pages/Payments";
 import SettingsPage from "../admin/pages/Settings";
 import ReportsPage from "../admin/pages/Reports";
 import MarketingPage from "../admin/pages/Marketing";
@@ -24,6 +25,7 @@ import PickupLocations from "../admin/pages/TripOperations/PickupLocations";
 import TripAttendance from "../admin/pages/TripOperations/Attendance";
 import TripExpenses from "../admin/pages/TripOperations/TripExpenses";
 import CaptainPayouts from "../admin/pages/TripOperations/Payouts";
+import CompanySettlements from "../admin/pages/TripOperations/CompanySettlements";
 import CaptainHistory from "../admin/pages/TripOperations/CaptainHistory";
 
 export default function ProtectedAdmin() {
@@ -119,6 +121,8 @@ export default function ProtectedAdmin() {
     content = <Customers />;
   } else if (path === "/admin/invoices") {
     content = <InvoicesPage />;
+  } else if (path === "/admin/payments") {
+    content = <PaymentsPage />;
   } else if (path === "/admin/operations" || path === "/admin/operations/overview") {
     content = <OperationsOverview />;
   } else if (path === "/admin/operations/captains") {
@@ -135,6 +139,8 @@ export default function ProtectedAdmin() {
     content = <TripExpenses />;
   } else if (path === "/admin/operations/payouts") {
     content = <CaptainPayouts />;
+  } else if (path === "/admin/operations/company-settlements") {
+    content = <CompanySettlements />;
   } else if (path === "/admin/operations/history") {
     content = <CaptainHistory />;
   } else if (path === "/admin/reports") {

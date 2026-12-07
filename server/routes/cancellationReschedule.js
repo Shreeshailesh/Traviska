@@ -11,6 +11,7 @@ const BookingRequest = require("../models/BookingRequest");
 const NotificationOutbox = require("../models/NotificationOutbox");
 const {
   POLICY_VERSION,
+  isPartialPaymentBooking,
   calculateCancellationRefund,
   calculateRescheduleBreakdown,
   OFFICIAL_CANCELLATION_POLICY,
@@ -29,6 +30,7 @@ const { getPolicyAttachmentFilename } = require("../services/policyPdfService");
 const { sendOrPrepareWhatsAppRefund } = require("../services/whatsappService");
 const { generateInvoicePdfBuffer } = require("../services/pdfService");
 const { sendRefundEmail } = require("../services/emailService");
+const { allocateRefundAcrossOriginalPayments } = require("../services/paymentCollectionService");
 
 function formatReqCode() {
   return `REQ-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
@@ -53,6 +55,9 @@ function getPaidRupees(booking, invoice) {
   if (booking?.paymentStatus === "Paid") {
     return Math.round(Number(booking.total || 0));
   }
+  if (Number(booking?.paidAmount || 0) > 0) {
+    return Math.round(Number(booking.paidAmount || 0));
+  }
   return 0;
 }
 
@@ -74,9 +79,12 @@ module.exports = function cancellationRescheduleRoutes({ authMiddleware, adminMi
     const booking = await Booking.findById(bookingId);
     if (!booking) return { error: { code: 404, msg: "Booking not found" } };
 
+    const normalizedBookingEmail = String(booking.email || "").trim().toLowerCase();
+    const normalizedUserEmail = String(currentUser?.email || "").trim().toLowerCase();
+
     const isOwner =
       (booking.customerId && currentUser?._id && String(booking.customerId) === String(currentUser._id)) ||
-      (booking.email && currentUser?.email && booking.email.toLowerCase() === currentUser.email.toLowerCase());
+      (normalizedBookingEmail && normalizedUserEmail && normalizedBookingEmail === normalizedUserEmail);
 
     if (!isOwner) {
       return { error: { code: 403, msg: "You are not authorized to access this booking" } };
@@ -87,10 +95,14 @@ module.exports = function cancellationRescheduleRoutes({ authMiddleware, adminMi
   // Customer: List own BookingRequests (proposals, cancellation/reschedule tracking)
   router.get("/api/customer/booking-requests", authMiddleware, async (req, res) => {
     try {
+      const normalizedEmail = String(req.currentUser?.email || "").trim();
+      const emailRegex = normalizedEmail
+        ? new RegExp(`^${normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i")
+        : null;
       const bookings = await Booking.find({
         $or: [
           { customerId: req.currentUser?._id },
-          ...(req.currentUser?.email ? [{ email: req.currentUser.email.toLowerCase() }] : []),
+          ...(emailRegex ? [{ email: emailRegex }] : []),
         ],
       })
         .select("_id")
@@ -121,6 +133,7 @@ module.exports = function cancellationRescheduleRoutes({ authMiddleware, adminMi
         amountPaidRupees,
         departureDate: slot?.date || booking.date,
         source: "Customer",
+        isPartialPayment: isPartialPaymentBooking(booking),
       });
 
       res.json({
@@ -178,6 +191,7 @@ module.exports = function cancellationRescheduleRoutes({ authMiddleware, adminMi
         amountPaidRupees,
         departureDate: slot?.date || freshBooking.date,
         source: "Customer",
+        isPartialPayment: isPartialPaymentBooking(freshBooking),
       });
 
       const wasConfirmed = freshBooking.status === "Confirmed";
@@ -788,7 +802,8 @@ module.exports = function cancellationRescheduleRoutes({ authMiddleware, adminMi
       if (type && type !== "ALL") filter.requestType = type;
       if (status && status !== "ALL") filter.status = status;
       if (search && String(search).trim()) {
-        const rx = new RegExp(String(search).trim(), "i");
+        const escaped = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const rx = new RegExp(escaped, "i");
         filter.$or = [
           { requestCode: rx },
           { bookingCode: rx },
@@ -972,18 +987,18 @@ module.exports = function cancellationRescheduleRoutes({ authMiddleware, adminMi
             : process.env.WHATSAPP_RESCHEDULE_REJECTED_TEMPLATE_NAME || "traviska_reschedule_rejected",
           templateParams: isApproved
             ? [
-                booking.name || "Traveller",
-                booking.bookingCode || String(booking._id),
-                booking.trip?.title || "Traviska Trip",
-                requestDoc.proposedDate,
-              ]
+              booking.name || "Traveller",
+              booking.bookingCode || String(booking._id),
+              booking.trip?.title || "Traviska Trip",
+              requestDoc.proposedDate,
+            ]
             : [
-                booking.name || "Traveller",
-                booking.bookingCode || String(booking._id),
-                booking.trip?.title || "Traviska Trip",
-                requestDoc.reason || "Operational constraints",
-                requestDoc.oldDate,
-              ],
+              booking.name || "Traveller",
+              booking.bookingCode || String(booking._id),
+              booking.trip?.title || "Traviska Trip",
+              requestDoc.reason || "Operational constraints",
+              requestDoc.oldDate,
+            ],
           idempotencyKey: `cust-resched-review-wa:${requestDoc._id}:${action}`,
         });
       }
@@ -1402,6 +1417,12 @@ module.exports = function cancellationRescheduleRoutes({ authMiddleware, adminMi
         }
       }
 
+      const refundPaise = rupeesToPaise(approvedAmount);
+      const refundAllocations = await allocateRefundAcrossOriginalPayments({
+        bookingId: booking._id,
+        refundAmountPaise: refundPaise,
+      });
+
       const activeProvider = (process.env.PAYMENT_GATEWAY_PROVIDER || "").trim();
       const hasLiveGateway = Boolean(activeProvider && activeProvider !== "simulator");
 
@@ -1410,14 +1431,15 @@ module.exports = function cancellationRescheduleRoutes({ authMiddleware, adminMi
           const adapter = getGatewayAdapter(activeProvider);
           const refundEvent = await adapter.processRefundEvent({
             bookingId: booking._id,
-            amountPaise: rupeesToPaise(approvedAmount),
+            amountPaise: refundPaise,
             fullRefund: approvedAmount >= amountPaidRupees,
+            allocations: refundAllocations,
           });
           const refundRef = refundEvent.providerRefundId || refundEvent.eventId || "";
           lockedReq.refundState = "Initiated";
           lockedReq.status = "Approved";
           lockedReq.gatewayRefundId = refundRef;
-          lockedReq.gatewayRefundResponse = refundEvent;
+          lockedReq.gatewayRefundResponse = { ...refundEvent, allocations: refundAllocations };
           lockedReq.auditHistory.push({
             action: "Gateway Refund Initiated",
             actor,
@@ -1714,6 +1736,7 @@ module.exports = function cancellationRescheduleRoutes({ authMiddleware, adminMi
         amountPaidRupees,
         departureDate: slot?.date || booking.date,
         source: cancellationSource,
+        isPartialPayment: isPartialPaymentBooking(booking),
       });
 
       const wasConfirmed = booking.status === "Confirmed";
@@ -1846,21 +1869,21 @@ module.exports = function cancellationRescheduleRoutes({ authMiddleware, adminMi
         templateParams:
           cancellationSource === "Traviska"
             ? [
-                booking.name || "Traveller",
-                booking.trip?.title || "Traviska Trip",
-                booking.bookingCode || String(booking._id),
-                formatISTDate(slot?.date || booking.date),
-                booking.customerFacingReason || booking.cancellationReason || "Operational reasons",
-                `₹${preview.eligibleRefundRupees} (100% Refund — ${booking.refundState})`,
-              ]
+              booking.name || "Traveller",
+              booking.trip?.title || "Traviska Trip",
+              booking.bookingCode || String(booking._id),
+              formatISTDate(slot?.date || booking.date),
+              booking.customerFacingReason || booking.cancellationReason || "Operational reasons",
+              `₹${preview.eligibleRefundRupees} (100% Refund — ${booking.refundState})`,
+            ]
             : [
-                booking.name || "Traveller",
-                booking.bookingCode || String(booking._id),
-                booking.trip?.title || "Traviska Trip",
-                formatISTDate(slot?.date || booking.date),
-                booking.customerFacingReason || booking.cancellationReason || "Cancelled",
-                `₹${preview.eligibleRefundRupees} (${booking.refundState})`,
-              ],
+              booking.name || "Traveller",
+              booking.bookingCode || String(booking._id),
+              booking.trip?.title || "Traviska Trip",
+              formatISTDate(slot?.date || booking.date),
+              booking.customerFacingReason || booking.cancellationReason || "Cancelled",
+              `₹${preview.eligibleRefundRupees} (${booking.refundState})`,
+            ],
         idempotencyKey: `admin-cancel-wa:${booking._id}`,
       });
 

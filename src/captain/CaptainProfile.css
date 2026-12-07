@@ -1,0 +1,684 @@
+.cp-page {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  font-family: "Manrope", system-ui, sans-serif;
+  color: #0b1f12;
+  box-sizing: border-box;
+}
+
+/* Header */
+.cp-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.cp-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.cp-title {
+  margin: 0;
+  font-size: 30px;
+  line-height: 36px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  background: linear-gradient(90deg, #000000 0%, #666666 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  text-wrap: balance;
+}
+
+.cp-verified-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #dcfce7;
+  border: 1px solid #bbf7d0;
+  color: #166534;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  white-space: nowrap;
+}
+
+.cp-verified-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: #166534;
+  flex-shrink: 0;
+}
+
+.cp-subtitle {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+  color: #46604d;
+  max-width: 680px;
+  text-wrap: pretty;
+}
+
+.cp-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cp-btn-outline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid #dce6d8;
+  background: #ffffff;
+  color: #0b1f12;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cp-btn-outline:hover {
+  background: #f2f6ef;
+  border-color: #a8c69f;
+}
+
+.cp-btn-outline:active {
+  transform: scale(0.98);
+}
+
+.cp-btn-outline:focus-visible {
+  outline: 2px solid #0b1f12;
+  outline-offset: 2px;
+}
+
+.cp-btn-outline.danger {
+  color: #b91c1c;
+}
+
+.cp-btn-outline.danger:hover {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+/* Main Asymmetrical 2-Column Bento */
+.cp-bento-grid {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 24px;
+  align-items: stretch;
+}
+
+/* Left Card: Deep Pine Credential Card (24px outer -> 16px padding -> 12px wells -> 8px buttons) */
+.cp-credential-card {
+  background: #0b1f12;
+  border: 1px solid #254730;
+  border-radius: 24px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  color: #ffffff;
+  box-sizing: border-box;
+}
+
+.cp-identity-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.cp-avatar {
+  width: 64px;
+  height: 64px;
+  border-radius: 9999px;
+  background: #d9eec7;
+  border: 1px solid #a8e063;
+  color: #0b1f12;
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cp-identity-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.cp-name-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.cp-hero-name {
+  margin: 0;
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  background: linear-gradient(90deg, #ffffff 0%, #9b9b9b 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.cp-role-pill {
+  background: #a8e063;
+  color: #0b1f12;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  padding: 2px 10px;
+  border-radius: 9999px;
+  white-space: nowrap;
+}
+
+.cp-contact-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 18px;
+  color: #d9eec7;
+}
+
+.cp-contact-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cp-badge-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #112a1a;
+  border: 1px solid #254730;
+  border-radius: 9999px;
+  padding: 2px 10px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: #e2e8f0;
+}
+
+/* 2x2 Telemetry Wells */
+.cp-telemetry-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.cp-telemetry-well {
+  background: #112a1a;
+  border: 1px solid #254730;
+  border-radius: 12px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cp-telemetry-label {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: #b8c9bc;
+}
+
+.cp-telemetry-val {
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cp-telemetry-sub {
+  font-size: 12px;
+  line-height: 16px;
+  color: #9cb5a4;
+}
+
+.cp-duty-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: #a8e063;
+  flex-shrink: 0;
+}
+
+/* Credential Card CTA Row */
+.cp-credential-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: auto;
+}
+
+.cp-btn-lime {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid #a8e063;
+  background: #a8e063;
+  color: #0b1f12;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cp-btn-lime:hover {
+  background: #b9ec7a;
+}
+
+.cp-btn-lime:active {
+  transform: scale(0.98);
+}
+
+.cp-btn-dark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid #254730;
+  background: #112a1a;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cp-btn-dark:hover {
+  background: #173823;
+  border-color: #a8e063;
+}
+
+.cp-btn-dark:active {
+  transform: scale(0.98);
+}
+
+/* Right Stack: 2 Light Operations Cards */
+.cp-side-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.cp-light-card {
+  background: #ffffff;
+  border: 1px solid #dce6d8;
+  border-radius: 24px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  flex: 1;
+  cursor: pointer;
+  text-align: left;
+  transition:
+    border-color 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 500ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cp-light-card:hover {
+  border-color: #79b45e;
+  transform: translateY(-2px);
+}
+
+.cp-light-card:active {
+  transform: scale(0.99);
+}
+
+.cp-light-card:focus-visible {
+  outline: 2px solid #0b1f12;
+  outline-offset: 2px;
+}
+
+.cp-card-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.cp-card-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: #f2f6ef;
+  border: 1px solid #dce6d8;
+  color: #166534;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cp-card-title {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  color: #0b1f12;
+}
+
+.cp-card-sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: #46604d;
+}
+
+.cp-card-desc {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: #46604d;
+  text-wrap: pretty;
+}
+
+.cp-hotline-details {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+  line-height: 20px;
+  color: #0b1f12;
+}
+
+.cp-card-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid #edf2ea;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: #0b1f12;
+}
+
+/* Bottom Full-Width Ledger Bar */
+.cp-ledger-bar {
+  background: #ffffff;
+  border: 1px solid #dce6d8;
+  border-radius: 24px;
+  padding: 20px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  cursor: pointer;
+  transition:
+    border-color 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 500ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cp-ledger-bar:hover {
+  border-color: #79b45e;
+  transform: translateY(-2px);
+}
+
+.cp-ledger-bar:active {
+  transform: scale(0.99);
+}
+
+/* Mobile Compact Action List (shown on mobile alongside credential card) */
+.cp-mobile-list-only {
+  display: none;
+}
+
+/* Modals */
+.cp-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(11, 31, 18, 0.7);
+  backdrop-filter: blur(4px);
+  z-index: 99999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.cp-modal-card {
+  width: 100%;
+  max-width: 440px;
+  background: #ffffff;
+  border: 1px solid #dce6d8;
+  border-radius: 24px;
+  overflow: hidden;
+  box-shadow: 0 24px 56px rgba(11, 31, 18, 0.25);
+}
+
+.cp-modal-head {
+  background: #0b1f12;
+  padding: 18px 24px;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid #254730;
+}
+
+.cp-modal-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cp-modal-title {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.cp-modal-close {
+  background: transparent;
+  border: none;
+  color: #d9eec7;
+  cursor: pointer;
+  display: inline-flex;
+  padding: 4px;
+}
+
+.cp-modal-body {
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cp-modal-well {
+  background: #f2f6ef;
+  border: 1px solid #dce6d8;
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+
+.cp-modal-well-label {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: #46604d;
+}
+
+.cp-modal-well-link {
+  margin-top: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  color: #0b1f12;
+  text-decoration: none;
+}
+
+@media (max-width: 960px) {
+  .cp-bento-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .cp-page {
+    gap: 16px;
+  }
+
+  .cp-title {
+    font-size: 24px;
+    line-height: 32px;
+  }
+
+  .cp-subtitle {
+    display: none;
+  }
+
+  .cp-header-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .cp-btn-outline {
+    width: 100%;
+    font-size: 13px;
+    padding: 8px 10px;
+  }
+
+  .cp-credential-card {
+    padding: 16px;
+    gap: 16px;
+  }
+
+  .cp-avatar {
+    width: 52px;
+    height: 52px;
+    font-size: 20px;
+  }
+
+  .cp-hero-name {
+    font-size: 20px;
+    line-height: 28px;
+  }
+
+  .cp-telemetry-grid {
+    gap: 8px;
+  }
+
+  .cp-telemetry-well {
+    padding: 12px;
+    border-radius: 10px;
+  }
+
+  .cp-telemetry-val {
+    font-size: 16px;
+    line-height: 22px;
+  }
+
+  .cp-telemetry-sub {
+    display: none;
+  }
+
+  .cp-credential-actions {
+    gap: 8px;
+  }
+
+  .cp-btn-lime,
+  .cp-btn-dark {
+    padding: 9px 10px;
+    font-size: 13px;
+  }
+
+  .cp-side-stack,
+  .cp-ledger-bar {
+    display: none;
+  }
+
+  .cp-mobile-list-only {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .cp-mobile-action-card {
+    background: #ffffff;
+    border: 1px solid #dce6d8;
+    border-radius: 16px;
+    padding: 12px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .cp-mobile-action-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cp-btn-outline,
+  .cp-btn-lime,
+  .cp-btn-dark,
+  .cp-light-card,
+  .cp-ledger-bar {
+    transition: opacity 200ms ease;
+    transform: none !important;
+  }
+}

@@ -14,6 +14,7 @@ import {
   Receipt,
   FileText,
   Wallet,
+  Building2,
   History,
   BarChart3,
   Megaphone,
@@ -134,6 +135,15 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = true, onClose }) => {
         </Link>
 
         <Link
+          to="/admin/payments"
+          className={`admin-nav-item ${isActive("/admin/payments") ? "active" : ""}`}
+          onClick={onClose}
+        >
+          <Wallet size={18} />
+          <span>Payments</span>
+        </Link>
+
+        <Link
           to="/sales"
           className={`admin-nav-item ${path.startsWith("/sales") ? "active" : ""}`}
           onClick={onClose}
@@ -222,7 +232,17 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = true, onClose }) => {
                 onClick={onClose}
               >
                 <Wallet size={14} />
-                <span>Payouts & Settlements</span>
+                <span>Captain Payouts</span>
+              </Link>
+              <Link
+                to="/admin/operations/company-settlements"
+                className={`admin-nav-subitem ${
+                  path.startsWith("/admin/operations/company-settlements") ? "active" : ""
+                }`}
+                onClick={onClose}
+              >
+                <Building2 size={14} />
+                <span>Company Settlements</span>
               </Link>
               <Link
                 to="/admin/operations/history"

@@ -115,6 +115,7 @@ export const CaptainAssignments: React.FC = () => {
     capacity: 24,
     captainFee: 5000,
     advancePaid: 0,
+    rating: "" as string | number,
     notes: "",
     status: "Assigned" as "Assigned" | "On Trip" | "Completed" | "Cancelled",
   });
@@ -240,6 +241,7 @@ export const CaptainAssignments: React.FC = () => {
       capacity: defaultSlot.totalSlots,
       captainFee: defaultCap.defaultFee || 5000,
       advancePaid: 0,
+      rating: defaultCap.rating ?? "",
       notes: "",
       status: "Assigned",
     });
@@ -249,6 +251,7 @@ export const CaptainAssignments: React.FC = () => {
   const handleOpenEdit = (row: Assignment) => {
     setEditingId(row._id);
     setFormError(null);
+    const matchedCap = availableCaptains.find((c) => c._id === row.captainId);
     setForm({
       slotId: row.slotId || availableSlots[0]?._id || "",
       tripTitle: row.tripTitle,
@@ -262,6 +265,7 @@ export const CaptainAssignments: React.FC = () => {
       capacity: row.capacity,
       captainFee: row.captainFee,
       advancePaid: row.advancePaid,
+      rating: matchedCap?.rating ?? "",
       notes: row.notes || "",
       status: row.status,
     });
@@ -295,6 +299,7 @@ export const CaptainAssignments: React.FC = () => {
         captainPhone: c.phone,
         role: c.role,
         captainFee: c.defaultFee || prev.captainFee,
+        rating: c.rating ?? "",
       }));
     }
   };
@@ -357,6 +362,7 @@ export const CaptainAssignments: React.FC = () => {
           role: form.role,
           captainFee: form.captainFee,
           advancePaid: form.advancePaid,
+          rating: form.rating !== "" ? Number(form.rating) : undefined,
           notes: form.notes,
           confirmReassign: true,
         }),
@@ -1026,7 +1032,7 @@ export const CaptainAssignments: React.FC = () => {
             >
               {availableCaptains.map((c) => (
                 <option key={c._id} value={c._id}>
-                  {c.name} ({c.phone}) — {c.role} • ⭐ {c.rating}
+                  {c.name} ({c.phone}) — {c.role}{c.rating && Number(c.rating) > 0 ? ` • ⭐ ${c.rating}` : ""}
                 </option>
               ))}
             </select>
@@ -1411,6 +1417,41 @@ export const CaptainAssignments: React.FC = () => {
                     }}
                   />
                 </div>
+              </div>
+              <div>
+                <label
+                  style={{
+                    display: "block",
+                    fontSize: "12px",
+                    fontWeight: 700,
+                    color: "#334155",
+                    textTransform: "uppercase",
+                    letterSpacing: "0.5px",
+                    marginBottom: "6px",
+                  }}
+                >
+                  Captain Rating (0.0 – 5.0)
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min={0}
+                  max={5}
+                  placeholder="e.g. 4.8"
+                  value={form.rating}
+                  onChange={(e) => setForm({ ...form, rating: e.target.value })}
+                  style={{
+                    width: "100%",
+                    padding: "10px 12px",
+                    borderRadius: "10px",
+                    border: "1.5px solid #cbd5e1",
+                    fontSize: "14px",
+                    fontWeight: 700,
+                    color: "#0f172a",
+                    outline: "none",
+                    boxSizing: "border-box",
+                  }}
+                />
               </div>
             </div>
 

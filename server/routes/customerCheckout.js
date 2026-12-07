@@ -58,7 +58,7 @@ module.exports = function customerCheckoutRoutes({ authMiddleware }) {
     res.json({
       success: true,
       environment: isProduction() ? "production" : "development",
-      simulatorEnabled: !isProduction(),
+      simulatorEnabled: false,
       dbIsolated,
       databaseName: isProduction() ? undefined : dbName,
       gatewayConnected,
@@ -350,14 +350,12 @@ module.exports = function customerCheckoutRoutes({ authMiddleware }) {
     }
   });
 
-  // 2. Development-Only Customer Payment Simulator (strictly blocked in production & on live "test" DB)
+  // 2. Customer Payment Simulator (disabled for live gateway readiness)
   router.post("/api/customer/checkout/simulate-payment", authMiddleware, async (req, res) => {
-    if (isProduction()) {
-      return res.status(403).json({
-        success: false,
-        message: "Payment simulator is strictly disabled in production.",
-      });
-    }
+    return res.status(403).json({
+      success: false,
+      message: "Test payment simulator is disabled.",
+    });
 
     if (!isDatabaseIsolatedForSimulation()) {
       return res.status(403).json({

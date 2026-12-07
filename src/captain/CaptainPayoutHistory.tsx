@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { API_BASE_URL } from "../api";
 import { useCaptainAuth } from "./CaptainAuthContext";
+import "./CaptainPayoutHistory.css";
 
 export const CaptainPayoutHistory: React.FC = () => {
   const navigate = useNavigate();
@@ -43,10 +44,13 @@ export const CaptainPayoutHistory: React.FC = () => {
   };
 
   const summary = data?.summary || {
-    totalTripFees: 16000,
-    totalApprovedReimbursements: 3450,
-    outstandingBalance: 19450,
-    totalSettled: 48000,
+    totalTripFees: 0,
+    totalApprovedReimbursements: 0,
+    outstandingBalance: 0,
+    totalSettled: 0,
+    totalCollectedFromCustomers: 0,
+    dueToCompany: 0,
+    handedOverToCompany: 0,
   };
 
   const history: any[] = data?.ledger || data?.history || [];
@@ -124,13 +128,7 @@ export const CaptainPayoutHistory: React.FC = () => {
       </div>
 
       {/* 4 Stat Cards Grid */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))",
-          gap: "16px",
-        }}
-      >
+      <div className="cph-stats-grid">
         {/* Stat 1: Total Outstanding */}
         <div className="admin-stat-card">
           <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between" }}>
@@ -230,9 +228,47 @@ export const CaptainPayoutHistory: React.FC = () => {
           </div>
           <div className="admin-stat-label">Lifetime Disbursed</div>
           <div className="admin-stat-value">
-            ₹ {Number(summary.totalSettled || 48000).toLocaleString("en-IN")}
+            ₹ {Number(summary.totalSettled ?? summary.totalPaid ?? 0).toLocaleString("en-IN")}
           </div>
           <div className="admin-stat-sub">Paid via IMPS / UPI to your bank</div>
+        </div>
+
+        {/* Stat 5: Customer Balance Due to Company */}
+        <div className="admin-stat-card">
+          <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between" }}>
+            <div
+              className="admin-stat-icon-wrapper"
+              style={{
+                background: Number(summary.dueToCompany || 0) > 0 ? "#fef3c7" : "#dcfce7",
+                color: Number(summary.dueToCompany || 0) > 0 ? "#b45309" : "#166534",
+              }}
+            >
+              <Wallet size={22} />
+            </div>
+            <span
+              style={{
+                fontSize: "11px",
+                fontWeight: 600,
+                color: Number(summary.dueToCompany || 0) > 0 ? "#b45309" : "#166534",
+                background: Number(summary.dueToCompany || 0) > 0 ? "#fffbeb" : "#f0fdf4",
+                padding: "2px 8px",
+                borderRadius: "999px",
+              }}
+            >
+              {Number(summary.dueToCompany || 0) > 0 ? "To Hand Over" : "All Clear"}
+            </span>
+          </div>
+          <div className="admin-stat-label">Due to Company (Collected)</div>
+          <div
+            className="admin-stat-value"
+            style={{ color: Number(summary.dueToCompany || 0) > 0 ? "#b45309" : "#166534" }}
+          >
+            ₹ {Number(summary.dueToCompany || 0).toLocaleString("en-IN")}
+          </div>
+          <div className="admin-stat-sub">
+            Collected: ₹{Number(summary.totalCollectedFromCustomers || 0).toLocaleString("en-IN")} • Handed over: ₹
+            {Number(summary.handedOverToCompany || 0).toLocaleString("en-IN")}
+          </div>
         </div>
       </div>
 
@@ -285,47 +321,135 @@ export const CaptainPayoutHistory: React.FC = () => {
             </p>
           </div>
         ) : (
-          <div className="admin-table-container">
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>Expedition / Purpose</th>
-                  <th>Type</th>
-                  <th>Bank / UTR Reference</th>
-                  <th>Status</th>
-                  <th style={{ textAlign: "right" }}>Amount</th>
-                </tr>
-              </thead>
-              <tbody>
-                {history.map((item, idx) => {
-                  const isSettled = item.status === "Settled" || item.status === "Disbursed";
-                  const isApproved = item.status === "Approved";
+          <>
+            <div className="admin-table-container cph-desktop-table">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Expedition / Purpose</th>
+                    <th>Type</th>
+                    <th>Bank / UTR Reference</th>
+                    <th>Status</th>
+                    <th style={{ textAlign: "right" }}>Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {history.map((item, idx) => {
+                    const statusNorm = String(item.status || "").trim().toLowerCase();
+                    const isSettled = statusNorm === "paid" || statusNorm === "settled" || statusNorm === "disbursed";
+                    const isApproved = statusNorm === "approved";
 
-                  return (
-                    <tr key={idx}>
-                      <td style={{ fontSize: "13px", color: "#475569", fontWeight: 500 }}>
-                        {formatDate(item.date || item.createdAt)}
-                      </td>
+                    return (
+                      <tr key={idx}>
+                        <td style={{ fontSize: "13px", color: "#475569", fontWeight: 500 }}>
+                          {formatDate(item.date || item.createdAt)}
+                        </td>
 
-                      <td>
-                        <div style={{ fontWeight: 700, color: "#0f172a", fontSize: "13px" }}>
+                        <td>
+                          <div style={{ fontWeight: 700, color: "#0f172a", fontSize: "13px" }}>
+                            {item.tripTitle || item.title || "Expedition Honorarium"}
+                          </div>
+                          <div style={{ fontSize: "11px", color: "#64748b" }}>
+                            {item.notes || item.remarks || "Assigned departure settlement"}
+                          </div>
+                        </td>
+
+                        <td>
+                          <span
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "5px",
+                              padding: "3px 9px",
+                              borderRadius: "999px",
+                              fontSize: "11px",
+                              fontWeight: 600,
+                              background: item.type === "Honorarium" ? "#f0f9ff" : "#ecfdf5",
+                              color: item.type === "Honorarium" ? "#0369a1" : "#065f46",
+                            }}
+                          >
+                            {item.type || "Trip Fee"}
+                          </span>
+                        </td>
+
+                        <td style={{ fontSize: "12px", fontFamily: "monospace", color: "#334155" }}>
+                          {item.utrNumber || item.referenceNumber || (
+                            <span style={{ color: "#94a3b8", fontFamily: "inherit" }}>Processing</span>
+                          )}
+                        </td>
+
+                        <td>
+                          <span
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "4px",
+                              padding: "3px 9px",
+                              borderRadius: "999px",
+                              fontSize: "11px",
+                              fontWeight: 700,
+                              background: isSettled ? "#dcfce7" : isApproved ? "#e0f2fe" : "#fef3c7",
+                              color: isSettled ? "#166534" : isApproved ? "#0369a1" : "#b45309",
+                            }}
+                          >
+                            {isSettled ? (
+                              <CheckCircle2 size={12} />
+                            ) : (
+                              <Clock size={12} />
+                            )}
+                            {item.status || "Approved"}
+                          </span>
+                        </td>
+
+                        <td style={{ textAlign: "right", fontWeight: 800, fontSize: "14px", color: "#0f172a" }}>
+                          ₹ {Number(item.amount || 0).toLocaleString("en-IN")}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="cph-mobile-cards">
+              {history.map((item, idx) => {
+                const statusNorm = String(item.status || "").trim().toLowerCase();
+                const isSettled = statusNorm === "paid" || statusNorm === "settled" || statusNorm === "disbursed";
+                const isApproved = statusNorm === "approved";
+
+                return (
+                  <div key={idx} className="cph-mobile-card">
+                    <div className="cph-mobile-top">
+                      <div>
+                        <div className="cph-mobile-title">
                           {item.tripTitle || item.title || "Expedition Honorarium"}
                         </div>
-                        <div style={{ fontSize: "11px", color: "#64748b" }}>
+                        <div className="cph-mobile-notes">
                           {item.notes || item.remarks || "Assigned departure settlement"}
                         </div>
-                      </td>
+                      </div>
+                      <span className="cph-mobile-amount">
+                        ₹ {Number(item.amount || 0).toLocaleString("en-IN")}
+                      </span>
+                    </div>
 
-                      <td>
+                    <div className="cph-mobile-meta">
+                      <span>
+                        {formatDate(item.date || item.createdAt)} •{" "}
+                        <span style={{ fontFamily: item.utrNumber || item.referenceNumber ? "monospace" : "inherit" }}>
+                          {item.utrNumber || item.referenceNumber || "Processing"}
+                        </span>
+                      </span>
+
+                      <div className="cph-mobile-badges">
                         <span
                           style={{
                             display: "inline-flex",
                             alignItems: "center",
-                            gap: "5px",
-                            padding: "3px 9px",
+                            padding: "2px 8px",
                             borderRadius: "999px",
-                            fontSize: "11px",
+                            fontSize: "10.5px",
                             fontWeight: 600,
                             background: item.type === "Honorarium" ? "#f0f9ff" : "#ecfdf5",
                             color: item.type === "Honorarium" ? "#0369a1" : "#065f46",
@@ -333,46 +457,29 @@ export const CaptainPayoutHistory: React.FC = () => {
                         >
                           {item.type || "Trip Fee"}
                         </span>
-                      </td>
-
-                      <td style={{ fontSize: "12px", fontFamily: "monospace", color: "#334155" }}>
-                        {item.utrNumber || item.referenceNumber || (
-                          <span style={{ color: "#94a3b8", fontFamily: "inherit" }}>Processing</span>
-                        )}
-                      </td>
-
-                      <td>
                         <span
                           style={{
                             display: "inline-flex",
                             alignItems: "center",
                             gap: "4px",
-                            padding: "3px 9px",
+                            padding: "2px 8px",
                             borderRadius: "999px",
-                            fontSize: "11px",
+                            fontSize: "10.5px",
                             fontWeight: 700,
                             background: isSettled ? "#dcfce7" : isApproved ? "#e0f2fe" : "#fef3c7",
                             color: isSettled ? "#166534" : isApproved ? "#0369a1" : "#b45309",
                           }}
                         >
-                          {isSettled ? (
-                            <CheckCircle2 size={12} />
-                          ) : (
-                            <Clock size={12} />
-                          )}
+                          {isSettled ? <CheckCircle2 size={11} /> : <Clock size={11} />}
                           {item.status || "Approved"}
                         </span>
-                      </td>
-
-                      <td style={{ textAlign: "right", fontWeight: 800, fontSize: "14px", color: "#0f172a" }}>
-                        ₹ {Number(item.amount || 0).toLocaleString("en-IN")}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
         )}
       </div>
     </div>

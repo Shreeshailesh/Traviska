@@ -17,7 +17,10 @@ const UserCheck = require("../models/UserCheck");
 const { parseAndValidatePhone, sendCaptainOtpWhatsApp } = require("../services/whatsappService");
 
 function hashCaptainOtp(otpCode, e164Phone) {
-  const secret = process.env.JWT_SECRET || "traviska_captain_otp_fallback";
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    throw new Error("JWT_SECRET environment variable is required");
+  }
   return crypto
     .createHmac("sha256", secret)
     .update(`${e164Phone}:${String(otpCode).trim()}`)
@@ -397,7 +400,7 @@ function captainPortalRoutes() {
           authMethod: "whatsapp_otp",
         },
         process.env.JWT_SECRET,
-        { expiresIn: "7d" }
+        { expiresIn: "30d" }
       );
 
       return res.json({
@@ -745,12 +748,43 @@ function captainPortalRoutes() {
         console.warn("Could not load bookings for slot:", e.message);
       }
 
-      // Get pickup points
+      // Get pickup points (prefer Trip.pickupLocations so Captain sees exact same pickups as Admin & Customer Booking)
       let pickups = [];
       try {
-        pickups = await PickupLocation.find({
-          $or: [{ trip: slot.trip?._id }, { isActive: true }],
-        });
+        const tripPickups = Array.isArray(slot.trip?.pickupLocations)
+          ? slot.trip.pickupLocations.filter((p) => p && p.isActive !== false)
+          : [];
+
+        if (tripPickups.length > 0) {
+          const slotDateStr = slot.date ? String(slot.date).trim() : "";
+          pickups = tripPickups
+            .slice()
+            .sort((a, b) => (a.order || 0) - (b.order || 0))
+            .map((p) => {
+              let effectiveTime = p.pickupTime || "";
+              if (Array.isArray(p.dateOverrides) && p.dateOverrides.length > 0) {
+                const ov = p.dateOverrides.find(
+                  (o) =>
+                    (o.slotId && String(o.slotId) === String(slot._id)) ||
+                    (slotDateStr && o.date && String(o.date).trim() === slotDateStr)
+                );
+                if (ov?.pickupTime) effectiveTime = ov.pickupTime;
+              }
+              return {
+                _id: p._id,
+                name: p.name,
+                reportingTime: effectiveTime,
+                address: p.address || "",
+                landmark: p.landmark || "",
+                mapLink: p.googleMapsUrl || "",
+                routeOrder: p.order || 0,
+              };
+            });
+        } else {
+          pickups = await PickupLocation.find({
+            $or: [{ trip: slot.trip?._id }, { tripId: slot.trip?._id }, { isActive: true }],
+          }).sort({ routeOrder: 1 });
+        }
       } catch (e) {
         console.warn("Could not load pickups for slot:", e.message);
       }
@@ -1598,6 +1632,89 @@ function captainPortalRoutes() {
       // Sort by date descending
       ledger.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
+      // 3. Fetch Customer Balance Credits collected by this captain at boarding
+      const collectedBookings = await Booking.find({
+        "captainCollection.collected": true,
+        $or: [
+          { "captainCollection.collectedByCaptainId": capId },
+          { "captainCollection.collectedByCaptainId": capObjId },
+        ],
+      })
+        .sort({ "captainCollection.collectedAt": -1, updatedAt: -1 })
+        .lean();
+
+      let totalCustomerCreditsCollected = 0;
+      let dueToCompany = 0;
+      let handedOverToCompany = 0;
+      const customerCredits = collectedBookings.map((b) => {
+        const amt = Number(b.captainCollection?.collectedAmount || 0);
+        totalCustomerCreditsCollected += amt;
+        if (b.captainCollection?.remittedToCompany) {
+          handedOverToCompany += amt;
+        } else {
+          dueToCompany += amt;
+        }
+        return {
+          bookingId: b._id,
+          bookingCode: b.bookingCode || "",
+          customerName: b.name || "Traveller",
+          customerPhone: b.phone || "",
+          tripTitle: b.trip?.title || "Assigned Expedition",
+          collectedAmount: amt,
+          collectionMode: b.captainCollection?.collectionMode || "Cash",
+          note: b.captainCollection?.note || "",
+          collectedAt: b.captainCollection?.collectedAt || b.updatedAt,
+          bookingPaymentState: b.bookingPaymentState || "Fully Paid",
+          remittedToCompany: Boolean(b.captainCollection?.remittedToCompany),
+        };
+      });
+
+      // 4. Fetch Pending Partial Balance bookings on this captain's assigned slots
+      const assignedSlots = await TripSlot.find({
+        $or: [
+          { assignedCaptain: capObjId },
+          { assignedCaptain: capId },
+          { "assignedCaptains.captain": capObjId },
+          { "assignedCaptains.captain": capId },
+        ],
+      })
+        .select("_id")
+        .lean();
+      const assignedSlotIds = assignedSlots.map((s) => s._id);
+      const pendingPartialDocs = assignedSlotIds.length
+        ? await Booking.find({
+            slotId: { $in: assignedSlotIds },
+            status: "Confirmed",
+            $or: [
+              { bookingPaymentState: "Partially Paid" },
+              { outstandingAmount: { $gt: 0 } },
+              { paymentStatus: { $ne: "Paid" } },
+            ],
+          })
+            .sort({ createdAt: -1 })
+            .lean()
+        : [];
+      const pendingCollections = pendingPartialDocs
+        .map((b) => {
+          const due =
+            b.outstandingAmount != null
+              ? Number(b.outstandingAmount)
+              : b.paymentStatus === "Paid"
+                ? 0
+                : Math.max(0, Number(b.total || 0) - Number(b.paidAmount || 0));
+          return {
+            _id: b._id,
+            bookingCode: b.bookingCode || "",
+            name: b.name || "Traveller",
+            phone: b.phone || "",
+            tripTitle: b.trip?.title || "Assigned Expedition",
+            total: Number(b.total || 0),
+            paidAmount: Number(b.paidAmount || 0),
+            outstandingAmount: due,
+          };
+        })
+        .filter((b) => b.outstandingAmount > 0);
+
       res.json({
         success: true,
         summary: {
@@ -1606,12 +1723,55 @@ function captainPortalRoutes() {
           totalApprovedReimbursements,
           pendingReimbursements,
           totalPaid,
+          totalCustomerCreditsCollected,
+          totalCollectedFromCustomers: totalCustomerCreditsCollected,
+          dueToCompany,
+          handedOverToCompany,
         },
         ledger,
+        customerCredits,
+        pendingCollections,
       });
     } catch (err) {
       console.error("Payout history error:", err);
       res.status(500).json({ success: false, message: "Failed to load payout history" });
+    }
+  });
+
+  // Collect & clear remaining balance from a partially paid customer on an assigned trip
+  router.post("/captain/portal/bookings/:bookingId/collect-balance", captainAuth, async (req, res) => {
+    try {
+      const { bookingId } = req.params;
+      const { amount, collectionMode, note } = req.body;
+      const booking = await Booking.findById(bookingId);
+      if (!booking) {
+        return res.status(404).json({ success: false, message: "Booking not found" });
+      }
+      const isAssigned = await verifyCaptainSlotAccess(req.captain._id, booking.slotId);
+      if (!isAssigned) {
+        return res.status(403).json({
+          success: false,
+          message: "Unauthorized: You are not assigned to this expedition departure.",
+        });
+      }
+      const { settleBookingBalance } = require("../services/balanceSettlementService");
+      const updated = await settleBookingBalance({
+        booking,
+        amountRupees: Number(amount) || Number(booking.outstandingAmount || 0),
+        paymentMethod: collectionMode === "Captain UPI" ? "Captain UPI" : "Cash",
+        source: "captain",
+        captain: req.captain,
+        note: note || "Collected at trip boarding",
+        createdBy: req.captain._id,
+      });
+      res.json({
+        success: true,
+        message: "Customer balance marked as collected & cleared.",
+        booking: updated,
+      });
+    } catch (err) {
+      console.error("Captain collect balance error:", err);
+      res.status(400).json({ success: false, message: err.message || "Failed to record balance collection" });
     }
   });
 

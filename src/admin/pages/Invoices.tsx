@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { API_BASE_URL } from "../../api";
 import { Modal } from "../ui/Modal";
+import "./Invoices.css";
 
 interface InvoiceRecord {
   _id: string;
@@ -341,42 +342,18 @@ export default function InvoicesPage() {
   };
 
   return (
-    <div style={{ padding: "8px 4px" }}>
+    <div className="inv-page">
       {/* Header */}
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          flexWrap: "wrap",
-          gap: "12px",
-          marginBottom: "20px",
-        }}
-      >
+      <div className="inv-header">
         <div>
-          <h1 style={{ fontSize: "22px", fontWeight: 800, color: "#0f172a", margin: 0 }}>
-            Invoices
-          </h1>
-          <p style={{ fontSize: "13px", color: "#64748b", margin: "4px 0 0" }}>
+          <h1 className="inv-title">Invoices</h1>
+          <p className="inv-subtitle">
             Manage Traviska booking invoices, PDF downloads, email & WhatsApp notifications.
           </p>
         </div>
 
         <div style={{ display: "flex", gap: "8px" }}>
-          <span
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "8px",
-              padding: "9px 16px",
-              borderRadius: "8px",
-              border: "1px solid #cbd5e1",
-              background: "#0e3820",
-              color: "#ffffff",
-              fontWeight: 600,
-              fontSize: "13px",
-            }}
-          >
+          <span className="inv-count-pill">
             <FileText size={16} />
             <span>All Invoices ({invoices.length})</span>
           </span>
@@ -428,50 +405,24 @@ export default function InvoicesPage() {
         </div>
       )}
 
-        <div className="admin-card" style={{ padding: "18px" }}>
+        <div className="admin-card inv-card-shell">
           {/* Filters */}
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "2fr 1fr 1fr 1fr 1fr auto",
-              gap: "10px",
-              marginBottom: "16px",
-            }}
-          >
-            <div style={{ position: "relative" }}>
-              <Search
-                size={15}
-                style={{
-                  position: "absolute",
-                  left: "10px",
-                  top: "10px",
-                  color: "#94a3b8",
-                }}
-              />
+          <div className="inv-filters-grid">
+            <div className="inv-search-wrap">
+              <Search size={15} className="inv-search-icon" />
               <input
                 type="text"
                 placeholder="Search invoice #, booking ID, customer..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                style={{
-                  width: "100%",
-                  padding: "8px 10px 8px 32px",
-                  borderRadius: "8px",
-                  border: "1px solid #cbd5e1",
-                  fontSize: "13px",
-                }}
+                className="inv-input inv-search-input"
               />
             </div>
 
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              style={{
-                padding: "8px 10px",
-                borderRadius: "8px",
-                border: "1px solid #cbd5e1",
-                fontSize: "13px",
-              }}
+              className="inv-input"
             >
               <option value="all">All Statuses</option>
               <option value="Paid">Paid</option>
@@ -488,62 +439,35 @@ export default function InvoicesPage() {
               placeholder="Filter by trip..."
               value={tripFilter}
               onChange={(e) => setTripFilter(e.target.value)}
-              style={{
-                padding: "8px 10px",
-                borderRadius: "8px",
-                border: "1px solid #cbd5e1",
-                fontSize: "13px",
-              }}
+              className="inv-input"
             />
 
             <input
               type="date"
               value={dateFrom}
               onChange={(e) => setDateFrom(e.target.value)}
-              style={{
-                padding: "8px 10px",
-                borderRadius: "8px",
-                border: "1px solid #cbd5e1",
-                fontSize: "13px",
-              }}
+              className="inv-input"
             />
 
             <input
               type="date"
               value={dateTo}
               onChange={(e) => setDateTo(e.target.value)}
-              style={{
-                padding: "8px 10px",
-                borderRadius: "8px",
-                border: "1px solid #cbd5e1",
-                fontSize: "13px",
-              }}
+              className="inv-input"
             />
 
             <button
               type="button"
               onClick={fetchInvoices}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "6px",
-                padding: "8px 14px",
-                borderRadius: "8px",
-                border: "none",
-                background: "#0e3820",
-                color: "#ffffff",
-                fontWeight: 600,
-                fontSize: "13px",
-                cursor: "pointer",
-              }}
+              className="inv-apply-btn"
             >
               <RefreshCw size={14} />
               <span>Apply</span>
             </button>
           </div>
 
-          {/* Invoices Table */}
-          <div style={{ overflowX: "auto" }}>
+          {/* Desktop Invoices Table */}
+          <div className="inv-desktop-table">
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12.5px" }}>
               <thead>
                 <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0", textAlign: "left" }}>
@@ -715,38 +639,42 @@ export default function InvoicesPage() {
                         )}
                       </td>
                       <td style={{ padding: "10px 8px" }}>
-                        <div style={{ display: "flex", gap: "6px", justifyContent: "flex-end" }}>
+                        <div className="inv-desktop-actions">
                           <button
                             type="button"
                             title="Preview Invoice"
                             onClick={() => handleOpenPreview(inv)}
-                            style={{ padding: "5px 7px", borderRadius: "6px", border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer" }}
+                            className="inv-desktop-action-btn"
                           >
-                            <Eye size={14} />
+                            <Eye size={13} />
+                            <span>Preview</span>
                           </button>
                           <button
                             type="button"
                             title="Download PDF"
                             onClick={() => handleDownloadPdf(inv)}
-                            style={{ padding: "5px 7px", borderRadius: "6px", border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer" }}
+                            className="inv-desktop-action-btn"
                           >
-                            <Download size={14} />
+                            <Download size={13} />
+                            <span>PDF</span>
                           </button>
                           <button
                             type="button"
                             title="Payment & Delivery History"
                             onClick={() => handleOpenDetails(inv)}
-                            style={{ padding: "5px 7px", borderRadius: "6px", border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer" }}
+                            className="inv-desktop-action-btn"
                           >
-                            <FileText size={14} />
+                            <FileText size={13} />
+                            <span>History</span>
                           </button>
                           <button
                             type="button"
                             title="Resend Email"
                             onClick={() => handleResendEmail(inv._id)}
-                            style={{ padding: "5px 7px", borderRadius: "6px", border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer" }}
+                            className="inv-desktop-action-btn"
                           >
-                            <Mail size={14} />
+                            <Mail size={13} />
+                            <span>Email</span>
                           </button>
                           <button
                             type="button"
@@ -756,18 +684,20 @@ export default function InvoicesPage() {
                                 : "Prepare / Retry WhatsApp"
                             }
                             onClick={() => handleRetryWhatsApp(inv)}
-                            style={{ padding: "5px 7px", borderRadius: "6px", border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer" }}
+                            className="inv-desktop-action-btn"
                           >
-                            <MessageSquare size={14} />
+                            <MessageSquare size={13} />
+                            <span>WhatsApp</span>
                           </button>
                           {inv.pricing?.netPaidPaise > 0 && (
                             <button
                               type="button"
                               title="Initiate Refund (sends Refund Initiated email)"
                               onClick={() => handleRecordRefund(inv)}
-                              style={{ padding: "5px 7px", borderRadius: "6px", border: "1px solid #fecaca", background: "#fef2f2", color: "#b91c1c", cursor: "pointer" }}
+                              className="inv-desktop-action-btn danger"
                             >
-                              <RotateCcw size={14} />
+                              <RotateCcw size={13} />
+                              <span>Refund</span>
                             </button>
                           )}
                         </div>
@@ -777,6 +707,105 @@ export default function InvoicesPage() {
                 )}
               </tbody>
             </table>
+          </div>
+
+          {/* Mobile Invoice Cards */}
+          <div className="inv-mobile-cards">
+            {loading ? (
+              <div className="inv-mobile-empty">Loading invoices...</div>
+            ) : invoices.length === 0 ? (
+              <div className="inv-mobile-empty">No invoices found.</div>
+            ) : (
+              invoices.map((inv) => (
+                <div key={inv._id} className="inv-mobile-card">
+                  <div className="inv-mobile-head">
+                    <div>
+                      <div className="inv-mobile-no">
+                        {inv.invoiceNumber}
+                        {inv.isSample && <span className="inv-mobile-sample">SAMPLE / TEST</span>}
+                      </div>
+                      <div className="inv-mobile-sub">
+                        {inv.bookingCode} • {new Date(inv.issuedAt).toLocaleDateString("en-IN")}
+                      </div>
+                    </div>
+                    <div>
+                      {inv.refundSettlement?.status === "Initiated" ? (
+                        <span style={{ display: "inline-block", padding: "3px 8px", borderRadius: "999px", fontSize: "10.5px", fontWeight: 700, whiteSpace: "nowrap", background: "#fef3c7", color: "#92400e" }}>
+                          Refund Initiated
+                        </span>
+                      ) : inv.refundSettlement?.status === "Credited" ? (
+                        <span style={{ display: "inline-block", padding: "3px 8px", borderRadius: "999px", fontSize: "10.5px", fontWeight: 700, whiteSpace: "nowrap", background: "#dcfce7", color: "#166534" }}>
+                          {inv.paymentStatus === "Partially Refunded" ? "Part. Refunded" : "Refunded"}
+                        </span>
+                      ) : (
+                        <span style={{ ...getStatusBadgeStyle(inv.paymentStatus), padding: "3px 8px", borderRadius: "999px", fontSize: "10.5px", fontWeight: 700, whiteSpace: "nowrap" }}>
+                          {inv.paymentStatus}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="inv-mobile-customer">
+                    <div className="inv-mobile-cust-name">{inv.customerSnapshot?.name}</div>
+                    <div className="inv-mobile-cust-email">{inv.customerSnapshot?.email}</div>
+                    <div className="inv-mobile-trip">{inv.tripSnapshot?.title}</div>
+                  </div>
+
+                  <div className="inv-mobile-amounts">
+                    <div className="inv-mobile-amt-cell">
+                      <span className="inv-mobile-amt-label">Total</span>
+                      <span className="inv-mobile-amt-val">{formatINR(inv.pricing?.totalPayablePaise)}</span>
+                    </div>
+                    <div className="inv-mobile-amt-cell">
+                      <span className="inv-mobile-amt-label">Paid</span>
+                      <span className="inv-mobile-amt-val paid">{formatINR(inv.pricing?.netPaidPaise)}</span>
+                    </div>
+                    <div className="inv-mobile-amt-cell">
+                      <span className="inv-mobile-amt-label">Balance</span>
+                      <span className="inv-mobile-amt-val due">{formatINR(inv.pricing?.balanceDuePaise)}</span>
+                    </div>
+                  </div>
+
+                  <div className="inv-mobile-delivery">
+                    <div>
+                      Email: <strong>{inv.emailDelivery?.status || "Not Configured"}</strong>
+                    </div>
+                    <div>
+                      WhatsApp: <strong>{inv.whatsappDelivery?.status || "Preview Only / Not Configured"}</strong>
+                    </div>
+                  </div>
+
+                  <div className="inv-mobile-actions">
+                    <button type="button" className="inv-mobile-action-btn" onClick={() => handleOpenPreview(inv)}>
+                      <Eye size={13} />
+                      <span>Preview</span>
+                    </button>
+                    <button type="button" className="inv-mobile-action-btn" onClick={() => handleDownloadPdf(inv)}>
+                      <Download size={13} />
+                      <span>PDF</span>
+                    </button>
+                    <button type="button" className="inv-mobile-action-btn" onClick={() => handleOpenDetails(inv)}>
+                      <FileText size={13} />
+                      <span>History</span>
+                    </button>
+                    <button type="button" className="inv-mobile-action-btn" onClick={() => handleResendEmail(inv._id)}>
+                      <Mail size={13} />
+                      <span>Email</span>
+                    </button>
+                    <button type="button" className="inv-mobile-action-btn" onClick={() => handleRetryWhatsApp(inv)}>
+                      <MessageSquare size={13} />
+                      <span>WhatsApp</span>
+                    </button>
+                    {inv.pricing?.netPaidPaise > 0 && (
+                      <button type="button" className="inv-mobile-action-btn danger" onClick={() => handleRecordRefund(inv)}>
+                        <RotateCcw size={13} />
+                        <span>Refund</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </div>
 

@@ -17,8 +17,17 @@ interface AdminLayoutProps {
 
 export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false);
   const location = useLocation();
   const path = location.pathname;
+
+  const handleToggleSidebar = () => {
+    if (typeof window !== "undefined" && window.innerWidth <= 1024) {
+      setMobileSidebarOpen((prev) => !prev);
+    } else {
+      setDesktopSidebarCollapsed((prev) => !prev);
+    }
+  };
 
   // Close drawer on route change
   useEffect(() => {
@@ -46,7 +55,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
   }, [mobileSidebarOpen]);
 
   return (
-    <div className="admin-scope">
+    <div className={`admin-scope ${desktopSidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       {/* Mobile Backdrop */}
       {mobileSidebarOpen && (
         <div
@@ -62,7 +71,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
       />
 
       <div className="admin-main-container">
-        <Topbar onToggleSidebar={() => setMobileSidebarOpen((prev) => !prev)} />
+        <Topbar onToggleSidebar={handleToggleSidebar} />
         <main className="admin-content-area">{children}</main>
       </div>
 

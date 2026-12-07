@@ -296,7 +296,7 @@ function renderInvoiceHtml(invoice) {
  * matching the finalized Traviska invoice layout, and stores it in a private
  * server storage folder (never public/).
  */
-async function generateInvoicePdfBuffer(invoice) {
+async function generateInvoicePdfBuffer(invoice, paymentEvents = []) {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({
       size: "A4",
@@ -480,11 +480,37 @@ async function generateInvoicePdfBuffer(invoice) {
       .fillColor("#ffffff")
       .text("Billed To", left + 10, y + 6);
 
+    const formatPersonName = (rawName) => {
+      const cleaned = String(rawName || "").trim();
+      if (!cleaned) return "Customer";
+      return cleaned
+        .split(/\s+/)
+        .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+        .join(" ");
+    };
+
+    const formatBookingDate = (rawDate) => {
+      if (!rawDate) return "—";
+      const str = String(rawDate).trim();
+      if (!str || str === "—") return "—";
+      // Already short human-readable date like "29 Nov 2026"
+      if (/^\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}$/.test(str)) return str;
+      const parsed = new Date(str);
+      if (!isNaN(parsed.getTime())) {
+        return parsed.toLocaleDateString("en-IN", {
+          day: "2-digit",
+          month: "short",
+          year: "numeric",
+        });
+      }
+      return str;
+    };
+
     doc
       .font(boldFont)
       .fontSize(11)
       .fillColor(textDark)
-      .text(invoice.customerSnapshot?.name || "Customer", left + 10, y + 30, {
+      .text(formatPersonName(invoice.customerSnapshot?.name), left + 10, y + 30, {
         width: cardW - 20,
       });
     doc
@@ -521,7 +547,7 @@ async function generateInvoicePdfBuffer(invoice) {
       ["Booking ID:", invoice.bookingCode],
       ["Trip Name:", invoice.tripSnapshot?.title || "—"],
       ["Duration:", invoice.tripSnapshot?.duration || "—"],
-      ["Travel Date:", invoice.tripSnapshot?.travelDate || "—"],
+      ["Travel Date:", formatBookingDate(invoice.tripSnapshot?.travelDate)],
       [
         "Travellers:",
         `${invoice.tripSnapshot?.travellers || 1} ${
@@ -531,12 +557,19 @@ async function generateInvoicePdfBuffer(invoice) {
     ];
     let by = y + 29;
     for (const [k, v] of bRows) {
-      doc.font(boldFont).fontSize(8.5).fillColor(textMuted).text(k, rightCardX + 10, by);
+      doc.font(boldFont).fontSize(8.5).fillColor(textMuted).text(k, rightCardX + 10, by, {
+        width: 64,
+        lineBreak: false,
+      });
       doc
         .font(regularFont)
         .fontSize(8.5)
         .fillColor(textDark)
-        .text(String(v), rightCardX + 76, by, { width: cardW - 86, ellipsis: true });
+        .text(String(v), rightCardX + 76, by, {
+          width: cardW - 86,
+          lineBreak: false,
+          ellipsis: true,
+        });
       by += 14;
     }
 
@@ -652,7 +685,19 @@ async function generateInvoicePdfBuffer(invoice) {
       ]);
     }
     sumRows.push(["Total Payable", money(invoice.pricing.totalPayablePaise)]);
-    sumRows.push(["Amount Paid", money(invoice.pricing.amountPaidPaise)]);
+    if (Array.isArray(paymentEvents) && paymentEvents.length > 1) {
+      paymentEvents.forEach((ev, idx) => {
+        const label =
+          ev.paymentType === "Advance"
+            ? `Advance Paid (${idx + 1})`
+            : ev.paymentType === "Balance"
+            ? `Balance Paid (${ev.paymentMethod || "Settled"})`
+            : `Payment ${idx + 1}`;
+        sumRows.push([label, money(ev.amountPaise || 0)]);
+      });
+    } else {
+      sumRows.push(["Amount Paid", money(invoice.pricing.amountPaidPaise)]);
+    }
     if (invoice.pricing.refundedAmountPaise > 0) {
       sumRows.push([
         invoice.refundSettlement?.status === "Initiated"
@@ -787,7 +832,21 @@ async function ensureInvoicePdfFile(invoice) {
   const safeName = `${invoice.invoiceNumber.replace(/[^a-zA-Z0-9_-]/g, "_")}.pdf`;
   const fullPath = path.join(SECURE_PDF_DIR, safeName);
 
-  const buffer = await generateInvoicePdfBuffer(invoice);
+  let paymentEvents = [];
+  try {
+    const PaymentEvent = require("../models/PaymentEvent");
+    if (invoice?.bookingId) {
+      paymentEvents = await PaymentEvent.find({
+        bookingId: invoice.bookingId,
+        status: "succeeded",
+        paymentType: { $in: ["Full", "Advance", "Balance"] },
+      })
+        .sort({ occurredAt: 1 })
+        .lean();
+    }
+  } catch {}
+
+  const buffer = await generateInvoicePdfBuffer(invoice, paymentEvents);
   fs.writeFileSync(fullPath, buffer);
 
   const sha256 = crypto.createHash("sha256").update(buffer).digest("hex");

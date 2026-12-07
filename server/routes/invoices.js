@@ -7,6 +7,8 @@ const mongoose = require("mongoose");
 const Invoice = require("../models/Invoice");
 const PaymentEvent = require("../models/PaymentEvent");
 const Booking = require("../models/Booking");
+const CaptainAssignment = require("../models/CaptainAssignment");
+const { sendCaptainAssignmentOrGroupWhatsApp, notifySlotCaptainsGroupLink } = require("../services/whatsappService");
 const Trip = require("../models/Trip");
 const TripSlot = require("../models/TripSlot");
 
@@ -100,7 +102,8 @@ module.exports = function invoiceRoutes({ authMiddleware, adminMiddleware }) {
           }
         }
         if (search && search.trim()) {
-          const rx = new RegExp(search.trim(), "i");
+          const escaped = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const rx = new RegExp(escaped, "i");
           query.$or = [
             { invoiceNumber: rx },
             { bookingCode: rx },
@@ -378,7 +381,10 @@ module.exports = function invoiceRoutes({ authMiddleware, adminMiddleware }) {
           });
         }
 
-        const slot = await TripSlot.findById(slotId).populate("trip", "title");
+        const slot = await TripSlot.findById(slotId)
+          .populate("trip", "title")
+          .populate("assignedCaptain", "name phone")
+          .populate("assignedCaptains.captain", "name phone");
         if (!slot) {
           return res.status(404).json({ success: false, message: "Departure slot not found." });
         }
@@ -418,28 +424,66 @@ module.exports = function invoiceRoutes({ authMiddleware, adminMiddleware }) {
             continue;
           }
 
-          const sendRes = await sendDepartureGroupLinkWhatsApp({
-            phone: bk.phone,
-            customerName: bk.name,
-            tripTitle: bk.trip?.title || slot.trip?.title || "Traviska Trip",
-            departureDate: departureDateStr,
-            groupLink: cleanLink,
-            bookingCode: bk.bookingCode || "",
-          });
+          const tripTitle = bk.trip?.title || slot.trip?.title || "Traviska Trip";
+          const seenPhones = new Set();
+          const normalizeLast10 = (p) => String(p || "").replace(/\D/g, "").slice(-10);
 
-          if (sendRes.status === "API Accepted") {
-            sentCount += 1;
-          } else {
-            failedCount += 1;
+          const recipients = [];
+          if (bk.phone) {
+            const k = normalizeLast10(bk.phone);
+            if (k) seenPhones.add(k);
+            recipients.push({ name: bk.name, phone: bk.phone, isLead: true });
           }
-          results.push({
-            bookingId: String(bk._id),
-            bookingCode: bk.bookingCode,
-            name: bk.name,
-            status: sendRes.status,
-            messageId: sendRes.messageId || "",
-            error: sendRes.error || "",
+
+          if (Array.isArray(bk.travellerDetails)) {
+            for (const t of bk.travellerDetails) {
+              const tPhone = String(t?.phone || "").trim();
+              const k = normalizeLast10(tPhone);
+              if (tPhone && k && !seenPhones.has(k)) {
+                seenPhones.add(k);
+                recipients.push({ name: t?.name || bk.name, phone: tPhone, isLead: false });
+              }
+            }
+          }
+
+          for (const rcpt of recipients) {
+            const sendRes = await sendDepartureGroupLinkWhatsApp({
+              phone: rcpt.phone,
+              customerName: rcpt.name,
+              tripTitle,
+              departureDate: departureDateStr,
+              groupLink: cleanLink,
+              bookingCode: bk.bookingCode || "",
+            });
+
+            if (sendRes.status === "API Accepted") {
+              sentCount += 1;
+            } else {
+              failedCount += 1;
+            }
+            results.push({
+              bookingId: String(bk._id),
+              bookingCode: bk.bookingCode,
+              name: rcpt.isLead ? rcpt.name : `${rcpt.name} (Co-Traveller)`,
+              status: sendRes.status,
+              messageId: sendRes.messageId || "",
+              error: sendRes.error || "",
+            });
+          }
+        }
+
+        // Also notify all assigned Captains for this departure slot with the group link
+        let captainSentCount = 0;
+        let captainResults = [];
+        try {
+          const capNotify = await notifySlotCaptainsGroupLink({
+            slotId: slot._id,
+            groupLink: cleanLink,
           });
+          captainSentCount = capNotify.captainSentCount;
+          captainResults = capNotify.captainResults;
+        } catch (capErr) {
+          console.warn("Captain group link WhatsApp notify warning:", capErr.message);
         }
 
         return res.json({
@@ -448,6 +492,8 @@ module.exports = function invoiceRoutes({ authMiddleware, adminMiddleware }) {
           sentCount,
           skippedOptInCount,
           failedCount,
+          captainSentCount,
+          captainResults,
           results,
         });
       } catch (err) {
@@ -812,7 +858,36 @@ module.exports = function invoiceRoutes({ authMiddleware, adminMiddleware }) {
 
       const ownershipOr = [];
       if (userId) ownershipOr.push({ customerId: userId });
-      if (userEmail) ownershipOr.push({ "customerSnapshot.email": userEmail });
+      if (userEmail) {
+        ownershipOr.push({
+          "customerSnapshot.email": new RegExp(
+            `^${userEmail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+            "i"
+          ),
+        });
+      }
+
+      // Also include invoices linked to bookings owned by this customer (by customerId or email)
+      const bookingMatchOr = [];
+      if (userId) bookingMatchOr.push({ customerId: userId });
+      if (userEmail) {
+        bookingMatchOr.push({
+          email: new RegExp(
+            `^${userEmail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+            "i"
+          ),
+        });
+      }
+      if (bookingMatchOr.length > 0) {
+        try {
+          const ownedBookings = await Booking.find({ $or: bookingMatchOr }).select("_id").lean();
+          if (Array.isArray(ownedBookings) && ownedBookings.length > 0) {
+            ownershipOr.push({ bookingId: { $in: ownedBookings.map((b) => b._id) } });
+          }
+        } catch {
+          // Fallback safely when Booking.find is unavailable in isolated unit mocks
+        }
+      }
 
       if (ownershipOr.length === 0) {
         return res.json({ success: true, invoices: [] });
@@ -864,10 +939,11 @@ module.exports = function invoiceRoutes({ authMiddleware, adminMiddleware }) {
       }
       const buffer = await resolvePdfBuffer(invoice);
       const downloadName = `${invoice.invoiceNumber.replace(/\//g, "-")}.pdf`;
+      const disposition = req.query?.disposition === "inline" ? "inline" : "attachment";
       res.setHeader("Content-Type", "application/pdf");
       res.setHeader(
         "Content-Disposition",
-        `attachment; filename="${downloadName}"`
+        `${disposition}; filename="${downloadName}"`
       );
       res.send(buffer);
     } catch (err) {

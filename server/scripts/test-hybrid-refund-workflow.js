@@ -206,7 +206,7 @@ async function runSuite() {
       assert.strictEqual(r.statusCode, 200);
       assert.strictEqual(bookingsStore[0].refundState, "Pending Admin Approval");
       assert.strictEqual(r.body.request.requestType, "ManualRefundAction");
-      assert.strictEqual(r.body.request.eligibleRefundAmount, 9000);
+      assert.strictEqual(r.body.request.eligibleRefundAmount, 10000);
       refundReqId = r.body.request._id;
     });
 

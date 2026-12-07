@@ -126,6 +126,12 @@ const tripSchema = new mongoose.Schema({
     default: [],
   },
 
+  tripCategory: {
+    type: String,
+    enum: ["weekend", "extended", "customised", ""],
+    default: "",
+  },
+
   createdAt: {
     type: Date,
     default: Date.now,

@@ -225,6 +225,7 @@ module.exports = function couponRoutes({ authMiddleware, adminMiddleware } = {})
       // Find all potentially active coupons
       const candidates = await Coupon.find({
         isActive: true,
+        isHidden: { $ne: true },
         expiryDate: { $gte: now },
         $or: [{ startDate: null }, { startDate: { $lte: now } }],
       })
@@ -392,6 +393,7 @@ module.exports = function couponRoutes({ authMiddleware, adminMiddleware } = {})
               usageCount: confirmedRedemptions,
               usageLimit: c.usageLimit || 100,
               isActive: Boolean(c.isActive),
+              isHidden: Boolean(c.isHidden),
               applicableTrips: c.applicableTrips || "All Trips",
               perCustomerLimit: c.perCustomerLimit || 1,
             };
@@ -416,6 +418,7 @@ module.exports = function couponRoutes({ authMiddleware, adminMiddleware } = {})
           validUntil,
           usageLimit,
           applicableTrips,
+          isHidden,
         } = req.body;
 
         if (!code || !value || !validUntil) {
@@ -455,6 +458,7 @@ module.exports = function couponRoutes({ authMiddleware, adminMiddleware } = {})
           usageLimit: Number(usageLimit) || 100,
           applicableTrips: applicableTrips?.trim() || "All Trips",
           isActive: true,
+          isHidden: Boolean(isHidden),
         });
 
         await newCoupon.save();
@@ -472,6 +476,7 @@ module.exports = function couponRoutes({ authMiddleware, adminMiddleware } = {})
             usageCount: 0,
             usageLimit: newCoupon.usageLimit,
             isActive: newCoupon.isActive,
+            isHidden: Boolean(newCoupon.isHidden),
             applicableTrips: newCoupon.applicableTrips,
           },
         });

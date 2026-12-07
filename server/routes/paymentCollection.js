@@ -1,0 +1,703 @@
+const express = require("express");
+const crypto = require("crypto");
+const QRCode = require("qrcode");
+
+const Booking = require("../models/Booking");
+const PaymentRequest = require("../models/PaymentRequest");
+const PaymentEvent = require("../models/PaymentEvent");
+const {
+  getGatewayAdapter,
+  isIciciGatewayConfigured,
+} = require("../services/paymentGatewayAdapter");
+const {
+  computeBookingFinancials,
+  createPaymentRequestForBooking,
+  dispatchPaymentRequestNotifications,
+  markPaymentRequestExpired,
+  processVerifiedPaymentCallback,
+  hashAccessToken,
+} = require("../services/paymentCollectionService");
+
+module.exports = function paymentCollectionRoutes({ authMiddleware, adminMiddleware }) {
+  const router = express.Router();
+
+  async function sweepExpiredPendingRequests() {
+    const now = new Date();
+    const expiredCandidates = await PaymentRequest.find({
+      requestStatus: "Pending",
+      expiresAt: { $lte: now },
+      transactionStatus: { $nin: ["Succeeded", "Processing"] },
+    }).limit(50);
+
+    for (const reqDoc of expiredCandidates) {
+      await markPaymentRequestExpired(reqDoc, "ExpirySweep", false);
+    }
+
+    // Any request that expired while transactionStatus was still "Processing" -> flag for reconciliation
+    await PaymentRequest.updateMany(
+      {
+        requestStatus: "Pending",
+        expiresAt: { $lte: now },
+        transactionStatus: "Processing",
+      },
+      {
+        $set: {
+          requestStatus: "Expired",
+          expiredAt: now,
+          transactionStatus: "Reconciliation Required",
+        },
+        $push: {
+          auditHistory: {
+            action: "Expired While Processing",
+            actor: "ExpirySweep",
+            note: "Request expired while transaction was Processing; flagged for Reconciliation Required.",
+          },
+        },
+      }
+    );
+  }
+
+  // Admin: List all PaymentRequests with server-calculated booking financials
+  router.get("/api/admin/payment-requests", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      await sweepExpiredPendingRequests();
+
+      const { requestStatus, transactionStatus, search } = req.query;
+      const filter = {};
+      if (requestStatus && requestStatus !== "All") filter.requestStatus = String(requestStatus);
+      if (transactionStatus && transactionStatus !== "All") filter.transactionStatus = String(transactionStatus);
+      if (search && String(search).trim()) {
+        const rx = new RegExp(String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+        filter.$or = [
+          { requestCode: rx },
+          { bookingCode: rx },
+          { tripTitle: rx },
+          { "customerSnapshot.name": rx },
+          { "customerSnapshot.email": rx },
+          { "customerSnapshot.phone": rx },
+          { providerRequestId: rx },
+          { providerOrderId: rx },
+          { providerPaymentId: rx },
+          { bankUtr: rx },
+          { settlementReference: rx },
+          { "paymentAttempts.providerPaymentId": rx },
+          { "paymentAttempts.bankUtr": rx },
+        ];
+      }
+
+      const requests = await PaymentRequest.find(filter).sort({ createdAt: -1 }).limit(200).lean();
+      const bookingIds = [...new Set(requests.map((r) => String(r.bookingId)).filter(Boolean))];
+      const bookings = await Booking.find({ _id: { $in: bookingIds } }).lean();
+      const bookingMap = new Map(bookings.map((b) => [String(b._id), b]));
+
+      const enriched = await Promise.all(
+        requests.map(async (r) => {
+          const b = bookingMap.get(String(r.bookingId));
+          const financials = b
+            ? await computeBookingFinancials(b)
+            : { totalRupees: 0, paidRupees: 0, outstandingRupees: 0, bookingPaymentState: "Unpaid" };
+          return {
+            ...r,
+            publicAccessTokenHash: undefined,
+            bookingPaymentState: financials.bookingPaymentState,
+            totalAmountRupees: financials.totalRupees,
+            paidAmountRupees: financials.paidRupees,
+            outstandingAmountRupees: financials.outstandingRupees,
+          };
+        })
+      );
+
+      return res.json({
+        success: true,
+        iciciConfigured: isIciciGatewayConfigured(),
+        previewAllowed: process.env.NODE_ENV !== "production",
+        requests: enriched,
+      });
+    } catch (err) {
+      return res.status(500).json({ success: false, message: err.message || "Failed to load payment requests" });
+    }
+  });
+
+  // Admin: Full Payment Record Details (before/after payment, attempts, regenerated requests, events)
+  router.get("/api/admin/payment-requests/:id/details", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      await sweepExpiredPendingRequests();
+      const paymentRequest = await PaymentRequest.findById(req.params.id).select("-publicAccessTokenHash").lean();
+      if (!paymentRequest) {
+        return res.status(404).json({ success: false, message: "Payment request not found" });
+      }
+      const [booking, bookingRequests, bookingEvents] = await Promise.all([
+        Booking.findById(paymentRequest.bookingId).lean(),
+        PaymentRequest.find({ bookingId: paymentRequest.bookingId })
+          .sort({ createdAt: -1 })
+          .select("-publicAccessTokenHash")
+          .lean(),
+        PaymentEvent.find({ bookingId: paymentRequest.bookingId }).sort({ createdAt: -1 }).lean(),
+      ]);
+      const financials = booking ? await computeBookingFinancials(booking) : null;
+      return res.json({
+        success: true,
+        paymentRequest,
+        booking: booking
+          ? {
+              _id: booking._id,
+              bookingCode: booking.bookingCode,
+              name: booking.name,
+              email: booking.email,
+              phone: booking.phone,
+              status: booking.status,
+              paymentStatus: booking.paymentStatus,
+              refundState: booking.refundState,
+            }
+          : null,
+        financials,
+        regenerationHistory: bookingRequests,
+        paymentEvents: bookingEvents,
+      });
+    } catch (err) {
+      return res.status(500).json({ success: false, message: err.message || "Failed to load payment details" });
+    }
+  });
+
+  // Admin: Booking payment summary + history
+  router.get("/api/admin/bookings/:bookingId/payment-summary", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      await sweepExpiredPendingRequests();
+      const booking = await Booking.findById(req.params.bookingId).lean();
+      if (!booking) {
+        return res.status(404).json({ success: false, message: "Booking not found" });
+      }
+      const [financials, paymentRequests, paymentEvents] = await Promise.all([
+        computeBookingFinancials(booking),
+        PaymentRequest.find({ bookingId: booking._id }).sort({ createdAt: -1 }).select("-publicAccessTokenHash").lean(),
+        PaymentEvent.find({ bookingId: booking._id }).sort({ createdAt: -1 }).lean(),
+      ]);
+      return res.json({
+        success: true,
+        iciciConfigured: isIciciGatewayConfigured(),
+        previewAllowed: process.env.NODE_ENV !== "production",
+        booking: {
+          _id: booking._id,
+          bookingCode: booking.bookingCode,
+          name: booking.name,
+          email: booking.email,
+          phone: booking.phone,
+          status: booking.status,
+          paymentStatus: booking.paymentStatus,
+          tripTitle: booking.trip?.title || "",
+        },
+        financials,
+        paymentRequests,
+        paymentEvents,
+      });
+    } catch (err) {
+      return res.status(500).json({ success: false, message: err.message || "Failed to load payment summary" });
+    }
+  });
+
+  // Admin: Generate Payment Request (PaymentLink or DynamicQR)
+  router.post("/api/admin/bookings/:bookingId/payment-requests", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const {
+        requestType = "PaymentLink",
+        requestedAmount,
+        expiryMinutes = 60,
+        deliveryMethod = "both",
+        previewMode = false,
+        idempotencyKey = "",
+      } = req.body || {};
+
+      if (previewMode && process.env.NODE_ENV === "production") {
+        return res.status(403).json({
+          success: false,
+          message: "Preview mode is disabled in production.",
+        });
+      }
+
+      const activeProvider = (process.env.PAYMENT_GATEWAY_PROVIDER || "razorpay").trim() || "razorpay";
+      const result = await createPaymentRequestForBooking({
+        bookingId: req.params.bookingId,
+        requestType,
+        requestedAmountRupees: requestedAmount,
+        expiryMinutes,
+        deliveryMethod,
+        previewMode: false,
+        provider: activeProvider,
+        actorEmail: req.user?.email || "Admin",
+        baseUrl: req.headers.origin || process.env.PUBLIC_WEBSITE_URL || "",
+        idempotencyKey,
+      });
+
+      return res.status(201).json({
+        success: true,
+        ...result,
+      });
+    } catch (err) {
+      return res.status(err.statusCode || 400).json({
+        success: false,
+        code: err.code || undefined,
+        message: err.message || "Failed to create payment request",
+      });
+    }
+  });
+
+  // Admin: Resend Payment Reminder
+  router.post("/api/admin/payment-requests/:id/resend", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const paymentRequest = await PaymentRequest.findById(req.params.id);
+      if (!paymentRequest) {
+        return res.status(404).json({ success: false, message: "Payment request not found" });
+      }
+      if (paymentRequest.requestStatus !== "Pending" || new Date(paymentRequest.expiresAt) <= new Date()) {
+        return res.status(400).json({
+          success: false,
+          message: "Only active, unexpired payment requests can be resent. Regenerate an expired request instead.",
+        });
+      }
+      if (paymentRequest.transactionStatus === "Succeeded") {
+        return res.status(400).json({ success: false, message: "Payment has already succeeded." });
+      }
+      const booking = await Booking.findById(paymentRequest.bookingId);
+      if (!booking) {
+        return res.status(404).json({ success: false, message: "Associated booking not found" });
+      }
+
+      const financials = await computeBookingFinancials(booking);
+      const deliveryMethod = req.body?.deliveryMethod || (paymentRequest.deliveryMethod === "generate_only" ? "both" : paymentRequest.deliveryMethod);
+      const summary = await dispatchPaymentRequestNotifications({
+        booking,
+        paymentRequest,
+        kind: "reminder",
+        deliveryMethod,
+        outstandingPaise: financials.outstandingPaise,
+      });
+      paymentRequest.auditHistory.push({
+        action: "Payment Reminder Resent",
+        actor: req.user?.email || "Admin",
+        note: `Delivery: ${deliveryMethod}`,
+      });
+      await paymentRequest.save();
+
+      return res.json({ success: true, paymentRequest, notificationSummary: summary });
+    } catch (err) {
+      return res.status(500).json({ success: false, message: err.message || "Failed to resend payment request" });
+    }
+  });
+
+  // Admin: Manually Expire a Pending Payment Request
+  router.post("/api/admin/payment-requests/:id/expire", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const paymentRequest = await PaymentRequest.findById(req.params.id);
+      if (!paymentRequest) {
+        return res.status(404).json({ success: false, message: "Payment request not found" });
+      }
+      if (paymentRequest.transactionStatus === "Succeeded") {
+        return res.status(409).json({ success: false, message: "Cannot expire a request whose payment already succeeded." });
+      }
+      if (paymentRequest.transactionStatus === "Processing") {
+        paymentRequest.transactionStatus = "Reconciliation Required";
+      }
+      const updated = await markPaymentRequestExpired(
+        paymentRequest,
+        req.user?.email || "Admin",
+        req.body?.notifyCustomer !== false
+      );
+      return res.json({ success: true, paymentRequest: updated });
+    } catch (err) {
+      return res.status(500).json({ success: false, message: err.message || "Failed to expire payment request" });
+    }
+  });
+
+  // Admin: Regenerate an Expired (or Pending) Payment Request safely
+  router.post("/api/admin/payment-requests/:id/regenerate", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const oldReq = await PaymentRequest.findById(req.params.id);
+      if (!oldReq) {
+        return res.status(404).json({ success: false, message: "Original payment request not found" });
+      }
+      if (oldReq.transactionStatus === "Succeeded") {
+        return res.status(409).json({
+          success: false,
+          message: "Original request already has a succeeded payment. Cannot regenerate.",
+        });
+      }
+      if (oldReq.transactionStatus === "Processing" || oldReq.transactionStatus === "Reconciliation Required") {
+        return res.status(409).json({
+          success: false,
+          message: "Original request has an unresolved/processing payment. Reconcile payment status before regenerating.",
+        });
+      }
+
+      if (oldReq.requestStatus === "Pending") {
+        await markPaymentRequestExpired(oldReq, req.user?.email || "Admin", false);
+      }
+
+      const previewMode =
+        req.body?.previewMode !== undefined ? Boolean(req.body.previewMode) : Boolean(oldReq.isPreviewMode);
+
+      const activeProvider = (process.env.PAYMENT_GATEWAY_PROVIDER || "razorpay").trim() || "razorpay";
+      const result = await createPaymentRequestForBooking({
+        bookingId: oldReq.bookingId,
+        requestType: req.body?.requestType || oldReq.requestType,
+        requestedAmountRupees: req.body?.requestedAmount,
+        expiryMinutes: req.body?.expiryMinutes || 60,
+        deliveryMethod: req.body?.deliveryMethod || oldReq.deliveryMethod,
+        previewMode: false,
+        provider: activeProvider,
+        actorEmail: req.user?.email || "Admin",
+        baseUrl: req.headers.origin || process.env.PUBLIC_WEBSITE_URL || "",
+        regeneratedFromRequestId: oldReq._id,
+      });
+
+      return res.status(201).json({ success: true, ...result });
+    } catch (err) {
+      return res.status(err.statusCode || 400).json({
+        success: false,
+        code: err.code || undefined,
+        message: err.message || "Failed to regenerate payment request",
+      });
+    }
+  });
+
+  // Admin: Reconcile uncertain/processing payment via provider adapter
+  router.post("/api/admin/payment-requests/:id/reconcile", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const paymentRequest = await PaymentRequest.findById(req.params.id);
+      if (!paymentRequest) {
+        return res.status(404).json({ success: false, message: "Payment request not found" });
+      }
+      const adapter = getGatewayAdapter(paymentRequest.provider || "icici");
+      const rec = await adapter.reconcilePayment({
+        providerRequestId: paymentRequest.providerRequestId,
+        requestCode: paymentRequest.requestCode,
+      });
+      return res.json({ success: true, reconciliation: rec, paymentRequest });
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({
+        success: false,
+        code: err.code || undefined,
+        message: err.message || "Reconciliation failed",
+      });
+    }
+  });
+
+  // Customer: Request a fresh payment link if previous expired (authenticated owner)
+  router.post("/api/customer/bookings/:bookingId/request-payment-link", authMiddleware, async (req, res) => {
+    try {
+      const booking = await Booking.findById(req.params.bookingId);
+      if (!booking) {
+        return res.status(404).json({ success: false, message: "Booking not found" });
+      }
+      const userEmail = String(req.currentUser?.email || "").trim().toLowerCase();
+      const owns =
+        (booking.customerId && req.currentUser?._id && String(booking.customerId) === String(req.currentUser._id)) ||
+        (userEmail && String(booking.email || "").trim().toLowerCase() === userEmail);
+      if (!owns) {
+        return res.status(403).json({ success: false, message: "Forbidden" });
+      }
+
+      const unresolved = await PaymentRequest.findOne({
+        bookingId: booking._id,
+        transactionStatus: { $in: ["Processing", "Reconciliation Required"] },
+      });
+      if (unresolved) {
+        return res.status(409).json({
+          success: false,
+          message: "A payment is currently processing/pending reconciliation for this booking.",
+        });
+      }
+
+      const activeProvider = (process.env.PAYMENT_GATEWAY_PROVIDER || "razorpay").trim() || "razorpay";
+      const result = await createPaymentRequestForBooking({
+        bookingId: booking._id,
+        requestType: req.body?.requestType || "PaymentLink",
+        expiryMinutes: 60,
+        deliveryMethod: "email",
+        previewMode: false,
+        provider: activeProvider,
+        actorEmail: userEmail || "Customer",
+        baseUrl: req.headers.origin || process.env.PUBLIC_WEBSITE_URL || "",
+      });
+
+      return res.status(201).json({ success: true, ...result });
+    } catch (err) {
+      return res.status(err.statusCode || 400).json({
+        success: false,
+        code: err.code || undefined,
+        message: err.message || "Unable to generate payment link",
+      });
+    }
+  });
+
+  // Public Secure Payment / Dynamic QR Page Fetch (token-validated, zero merchant secrets)
+  router.get("/api/public/payment-requests/:requestCode", async (req, res) => {
+    try {
+      await sweepExpiredPendingRequests();
+      const token = String(req.query.token || "").trim();
+      const paymentRequest = await PaymentRequest.findOne({
+        requestCode: String(req.params.requestCode || "").trim(),
+      }).lean();
+
+      if (!paymentRequest) {
+        return res.status(404).json({ success: false, message: "Payment request not found" });
+      }
+
+      const expectedHash = paymentRequest.publicAccessTokenHash || "";
+      const providedHash = hashAccessToken(token);
+      if (
+        !token ||
+        !expectedHash ||
+        expectedHash.length !== providedHash.length ||
+        !crypto.timingSafeEqual(Buffer.from(expectedHash), Buffer.from(providedHash))
+      ) {
+        return res.status(403).json({ success: false, message: "Invalid or missing payment access token." });
+      }
+
+      const booking = await Booking.findById(paymentRequest.bookingId)
+        .select("date travellers pickupLocation")
+        .lean();
+
+      return res.json({
+        success: true,
+        paymentRequest: {
+          requestCode: paymentRequest.requestCode,
+          bookingCode: paymentRequest.bookingCode,
+          tripTitle: paymentRequest.tripTitle,
+          travelDate: booking?.date || "",
+          travellers: booking?.travellers || 1,
+          pickupLocation: booking?.pickupLocation || "",
+          customerName: paymentRequest.customerSnapshot?.name || "Traveller",
+          requestType: paymentRequest.requestType,
+          requestedAmountPaise: paymentRequest.requestedAmountPaise,
+          currency: paymentRequest.currency,
+          requestStatus: paymentRequest.requestStatus,
+          transactionStatus: paymentRequest.transactionStatus,
+          expiresAt: paymentRequest.expiresAt,
+          qrData: paymentRequest.qrData || "",
+          isPreviewMode: Boolean(paymentRequest.isPreviewMode),
+          provider: paymentRequest.provider,
+        },
+      });
+    } catch (err) {
+      return res.status(500).json({ success: false, message: "Failed to load payment page" });
+    }
+  });
+
+  // Public QR Code SVG Renderer (token-validated)
+  router.get("/api/public/payment-requests/:requestCode/qr.svg", async (req, res) => {
+    try {
+      const token = String(req.query.token || "").trim();
+      const paymentRequest = await PaymentRequest.findOne({
+        requestCode: String(req.params.requestCode || "").trim(),
+      }).lean();
+
+      if (!paymentRequest) {
+        return res.status(404).send("Not found");
+      }
+
+      const expectedHash = paymentRequest.publicAccessTokenHash || "";
+      const providedHash = hashAccessToken(token);
+      if (
+        !token ||
+        !expectedHash ||
+        expectedHash.length !== providedHash.length ||
+        !crypto.timingSafeEqual(Buffer.from(expectedHash), Buffer.from(providedHash))
+      ) {
+        return res.status(403).send("Forbidden");
+      }
+
+      const qrPayload = paymentRequest.qrData || paymentRequest.paymentUrl || paymentRequest.requestCode;
+      const svg = await QRCode.toString(qrPayload, {
+        type: "svg",
+        width: 260,
+        margin: 1,
+        color: { dark: "#0e3820", light: "#ffffff" },
+      });
+
+      res.setHeader("Content-Type", "image/svg+xml");
+      res.setHeader("Cache-Control", "no-store");
+      return res.send(svg);
+    } catch {
+      return res.status(500).send("QR generation failed");
+    }
+  });
+
+  // Preview Simulator (disabled for live gateway readiness)
+  router.post("/api/public/payment-requests/:requestCode/simulate", async (req, res) => {
+    return res.status(403).json({ success: false, message: "Preview simulation is disabled." });
+    try {
+      const token = String(req.query.token || req.body?.token || "").trim();
+      const paymentRequest = await PaymentRequest.findOne({
+        requestCode: String(req.params.requestCode || "").trim(),
+      });
+      if (!paymentRequest) {
+        return res.status(404).json({ success: false, message: "Payment request not found" });
+      }
+      if (!paymentRequest.isPreviewMode) {
+        return res.status(403).json({ success: false, message: "Only preview-mode requests can be simulated." });
+      }
+      const expectedHash = paymentRequest.publicAccessTokenHash || "";
+      const providedHash = hashAccessToken(token);
+      if (
+        !token ||
+        !expectedHash ||
+        expectedHash.length !== providedHash.length ||
+        !crypto.timingSafeEqual(Buffer.from(expectedHash), Buffer.from(providedHash))
+      ) {
+        return res.status(403).json({ success: false, message: "Invalid or missing payment access token." });
+      }
+
+      const outcome = ["succeeded", "failed", "processing"].includes(req.body?.status)
+        ? req.body.status
+        : "succeeded";
+      const suffix = crypto.randomBytes(4).toString("hex").toUpperCase();
+      const result = await processVerifiedPaymentCallback({
+        provider: "simulator",
+        eventId: `SIM_EVT_${suffix}`,
+        requestCode: paymentRequest.requestCode,
+        providerRequestId: paymentRequest.providerRequestId,
+        providerPaymentId: `SIM_PAY_${suffix}`,
+        providerOrderId: paymentRequest.providerOrderId,
+        bankUtr: outcome === "succeeded" ? `UTR${Date.now().toString().slice(-10)}` : "",
+        amountPaise: Number(req.body?.amountPaise || paymentRequest.requestedAmountPaise),
+        status: outcome,
+        paymentMethod: paymentRequest.requestType === "DynamicQR" ? "UPI" : "Payment Link (Preview)",
+        settlementStatus: outcome === "succeeded" ? "Settled (Preview)" : "",
+        settlementReference: outcome === "succeeded" ? `SETL_${suffix}` : "",
+        verified: true,
+        rawPayload: { simulatedFromPreviewPage: true, outcome },
+      });
+
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      return res.status(err.statusCode || 400).json({
+        success: false,
+        message: err.message || "Preview simulation failed",
+      });
+    }
+  });
+
+  // Razorpay Webhook Endpoint (Payment Links, Captured Payments & Refund Settlements)
+  router.post("/api/webhooks/payments/razorpay", async (req, res) => {
+    try {
+      const adapter = getGatewayAdapter("razorpay");
+      const { payload } = await adapter.verifyWebhookSignature(req);
+      const eventName = String(payload?.event || "").trim();
+
+      if (eventName === "payment_link.paid" || eventName === "payment.captured") {
+        const plEntity = payload?.payload?.payment_link?.entity || {};
+        const payEntity = payload?.payload?.payment?.entity || {};
+        const requestCode =
+          plEntity.reference_id ||
+          payEntity.notes?.requestCode ||
+          plEntity.notes?.requestCode ||
+          "";
+
+        if (requestCode) {
+          const result = await processVerifiedPaymentCallback({
+            provider: "razorpay",
+            eventId: `${eventName}:${payEntity.id || plEntity.id || Date.now()}`,
+            requestCode,
+            providerRequestId: plEntity.id || "",
+            providerPaymentId: payEntity.id || "",
+            providerOrderId: payEntity.order_id || "",
+            bankUtr: payEntity.acquirer_data?.rrn || payEntity.acquirer_data?.upi_transaction_id || "",
+            amountPaise: Number(payEntity.amount || plEntity.amount_paid || 0),
+            status: "succeeded",
+            paymentMethod: payEntity.method || "Razorpay",
+            settlementStatus: "Captured",
+            verified: true,
+            rawPayload: payload,
+          });
+          return res.json({ success: true, ...result });
+        }
+      }
+
+      if (eventName === "refund.processed") {
+        const refEntity = payload?.payload?.refund?.entity || {};
+        const refundId = refEntity.id || "";
+        const bookingId = refEntity.notes?.bookingId || "";
+        if (bookingId || refundId) {
+          const Booking = require("../models/Booking");
+          const Invoice = require("../models/Invoice");
+          const bk = bookingId
+            ? await Booking.findById(bookingId)
+            : await Booking.findOne({ refundReference: refundId });
+          if (bk) {
+            bk.refundState = "Credited";
+            bk.refundCreditedAt = new Date();
+            await bk.save();
+            const inv = await Invoice.findOne({ bookingId: bk._id }).sort({ createdAt: -1 });
+            if (inv) {
+              inv.refundSettlement = {
+                ...(inv.refundSettlement || {}),
+                status: "Credited",
+                creditedAt: new Date(),
+                refundReference: refundId || inv.refundSettlement?.refundReference || "",
+              };
+              await inv.save();
+            }
+          }
+        }
+      }
+
+      return res.json({ success: true, received: true, event: eventName });
+    } catch (err) {
+      return res.status(err.statusCode || 401).json({
+        success: false,
+        code: err.code || undefined,
+        message: err.message || "Razorpay webhook verification failed",
+      });
+    }
+  });
+
+  // ICICI Webhook Endpoint (strictly disabled until verified ICICI webhook signature spec is configured)
+  router.post("/api/webhooks/payments/icici", async (req, res) => {
+    try {
+      const adapter = getGatewayAdapter("icici");
+      await adapter.verifyWebhookSignature(req);
+      // Execution will only reach here once ICICI adapter & signature verification are implemented
+      return res.status(501).json({ success: false, message: "ICICI webhook processing not activated yet." });
+    } catch (err) {
+      return res.status(err.statusCode || 401).json({
+        success: false,
+        code: err.code || undefined,
+        message: err.message || "ICICI webhook verification failed",
+      });
+    }
+  });
+
+  // Simulator Webhook (disabled for live gateway readiness)
+  router.post("/api/webhooks/payments/simulator", async (req, res) => {
+    return res.status(403).json({ success: false, message: "Simulator webhook is disabled." });
+    try {
+      const adapter = getGatewayAdapter("simulator");
+      const { verified, payload } = await adapter.verifyWebhookSignature(req);
+      const result = await processVerifiedPaymentCallback({
+        provider: "simulator",
+        eventId: payload.eventId,
+        requestCode: payload.requestCode,
+        providerRequestId: payload.providerRequestId,
+        providerPaymentId: payload.providerPaymentId,
+        providerOrderId: payload.providerOrderId,
+        bankUtr: payload.bankUtr || "",
+        amountPaise: payload.amountPaise,
+        status: payload.status || "succeeded",
+        paymentMethod: payload.paymentMethod || "UPI",
+        settlementStatus: payload.settlementStatus || "",
+        settlementReference: payload.settlementReference || "",
+        paidAt: payload.paidAt || null,
+        rawPayload: payload,
+        verified,
+      });
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      return res.status(err.statusCode || 400).json({
+        success: false,
+        message: err.message || "Simulator webhook failed",
+      });
+    }
+  });
+
+  return router;
+};

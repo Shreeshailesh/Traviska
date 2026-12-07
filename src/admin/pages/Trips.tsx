@@ -177,6 +177,7 @@ export const Trips: React.FC = () => {
   const [assignCaptainId, setAssignCaptainId] = useState("");
   const [assignFee, setAssignFee] = useState<number | string>(5000);
   const [assignRole, setAssignRole] = useState("Head Captain");
+  const [assignRating, setAssignRating] = useState<number | string>("");
   const [assignNotes, setAssignNotes] = useState("");
   const [assigningCaptain, setAssigningCaptain] = useState(false);
   const [assignError, setAssignError] = useState<string | null>(null);
@@ -384,12 +385,15 @@ export const Trips: React.FC = () => {
       const curCapId = (initialSlot.assignedCaptain as any)._id || (initialSlot.assignedCaptain as any).id;
       if (curCapId) {
         setAssignCaptainId(curCapId);
+        const curCap = curCaptains.find((c) => c._id === curCapId);
+        if (curCap) setAssignRating(curCap.rating ?? "");
       }
     } else {
       const activeCaps = curCaptains.filter((c) => c.status === "Active");
       if (activeCaps.length > 0) {
         setAssignCaptainId(activeCaps[0]._id);
         setAssignFee(activeCaps[0].defaultTripFee || 5000);
+        setAssignRating(activeCaps[0].rating ?? "");
       }
     }
 
@@ -409,6 +413,7 @@ export const Trips: React.FC = () => {
     const cap = captains.find((c) => c._id === capId);
     if (cap) {
       setAssignFee(cap.defaultTripFee || 5000);
+      setAssignRating(cap.rating ?? "");
     }
   };
 
@@ -504,6 +509,7 @@ export const Trips: React.FC = () => {
           role: assignRole,
           notes: assignNotes,
           captainFee: Number(assignFee),
+          rating: assignRating !== "" ? Number(assignRating) : undefined,
           confirmReassign: true,
         },
         {
@@ -3274,10 +3280,10 @@ export const Trips: React.FC = () => {
                   <option value="">No captains available</option>
                 ) : (
                   captains.map((c) => {
-                    const stars = c.rating ? `★ ${c.rating}` : "★ 4.8";
+                    const stars = c.rating && Number(c.rating) > 0 ? ` • ★ ${c.rating}` : "";
                     return (
                       <option key={c._id} value={c._id}>
-                        {c.name} ({c.phone}) • {stars} {c.status !== "Active" ? `[${c.status}]` : ""}
+                        {c.name} ({c.phone}){stars} {c.status !== "Active" ? `[${c.status}]` : ""}
                       </option>
                     );
                   })
@@ -3660,6 +3666,33 @@ export const Trips: React.FC = () => {
                   <option value="Trainee Captain">3. Trainee Captain (Supporting Role - Multiple allowed)</option>
                 </select>
               </div>
+            </div>
+
+            {/* Captain Rating */}
+            <div>
+              <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#475569", marginBottom: "4px" }}>
+                Captain Rating (0.0 – 5.0)
+              </label>
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                max="5"
+                value={assignRating}
+                onWheel={(e) => e.currentTarget.blur()}
+                onChange={(e) => setAssignRating(e.target.value)}
+                placeholder="e.g. 4.8"
+                style={{
+                  width: "100%",
+                  padding: "9px 12px",
+                  border: "1px solid #cbd5e1",
+                  borderRadius: "8px",
+                  fontSize: "13px",
+                  fontWeight: 600,
+                  color: "#0f172a",
+                  boxSizing: "border-box",
+                }}
+              />
             </div>
 
             {/* Operational Instructions / Notes */}

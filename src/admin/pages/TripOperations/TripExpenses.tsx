@@ -25,6 +25,7 @@ import {
   Mountain,
 } from "lucide-react";
 import { API_BASE_URL } from "../../../api";
+import "./TripExpenses.css";
 import { StatCard } from "../../ui/StatCard";
 
 /* ------------------------------------------------------------------ */
@@ -174,6 +175,7 @@ export const TripExpenses: React.FC = () => {
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   // filters
+  const [activeTripKey, setActiveTripKey] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [fTrip, setFTrip] = useState("all");
   const [fCaptain, setFCaptain] = useState("all");
@@ -247,11 +249,75 @@ export const TripExpenses: React.FC = () => {
     return Array.from(m, ([id, name]) => ({ id, name }));
   }, [allExpenses]);
 
+  const tripBuckets = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        tripKey: string;
+        tripName: string;
+        captainIds: Set<string>;
+        dates: Set<string>;
+        total: number;
+        totalN: number;
+        company: number;
+        companyN: number;
+        self: number;
+        selfN: number;
+        pending: number;
+        pendingN: number;
+      }
+    >();
+
+    allExpenses.forEach((e) => {
+      const key = String(e.tripId || e.tripName || "unknown");
+      if (!map.has(key)) {
+        map.set(key, {
+          tripKey: key,
+          tripName: e.tripName || "Untitled Trip",
+          captainIds: new Set<string>(),
+          dates: new Set<string>(),
+          total: 0,
+          totalN: 0,
+          company: 0,
+          companyN: 0,
+          self: 0,
+          selfN: 0,
+          pending: 0,
+          pendingN: 0,
+        });
+      }
+      const b = map.get(key)!;
+      b.captainIds.add(e.captainId);
+      if (e.tripDate) b.dates.add(e.tripDate);
+      b.total += e.amount;
+      b.totalN += 1;
+      if (e.isCompanyPaid) {
+        b.company += e.amount;
+        b.companyN += 1;
+      } else {
+        b.self += e.amount;
+        b.selfN += 1;
+        if (e.statusLabel === "Pending Approval") {
+          b.pending += e.amount;
+          b.pendingN += 1;
+        }
+      }
+    });
+
+    return Array.from(map.values());
+  }, [allExpenses]);
+
+  const activeTripBucket = useMemo(
+    () => (activeTripKey ? tripBuckets.find((b) => b.tripKey === activeTripKey) || null : null),
+    [tripBuckets, activeTripKey]
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const from = fFrom ? new Date(fFrom + "T00:00:00").getTime() : null;
     const to = fTo ? new Date(fTo + "T23:59:59").getTime() : null;
     return allExpenses.filter((e) => {
+      if (activeTripKey && String(e.tripId || e.tripName || "unknown") !== activeTripKey) return false;
       if (fTrip !== "all" && String(e.tripId) !== fTrip) return false;
       if (fCaptain !== "all" && e.captainId !== fCaptain) return false;
       if (fMode !== "all" && e.paymentMode !== fMode) return false;
@@ -262,11 +328,32 @@ export const TripExpenses: React.FC = () => {
       if (q && !`${e.title} ${e.notes} ${e.captainName} ${e.tripName}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [allExpenses, search, fTrip, fCaptain, fMode, fType, fStatus, fFrom, fTo]);
+  }, [allExpenses, activeTripKey, search, fTrip, fCaptain, fMode, fType, fStatus, fFrom, fTo]);
 
-  useEffect(() => setPage(1), [search, fTrip, fCaptain, fMode, fType, fStatus, fFrom, fTo, pageSize]);
+  useEffect(() => setPage(1), [activeTripKey, search, fTrip, fCaptain, fMode, fType, fStatus, fFrom, fTo, pageSize]);
 
-  // summary
+  // top summary (overall across all trips - stays on top)
+  const topSummary = useMemo(() => {
+    const s = { total: 0, totalN: 0, company: 0, companyN: 0, self: 0, selfN: 0, pending: 0, pendingN: 0 };
+    allExpenses.forEach((e) => {
+      s.total += e.amount;
+      s.totalN++;
+      if (e.isCompanyPaid) {
+        s.company += e.amount;
+        s.companyN++;
+      } else {
+        s.self += e.amount;
+        s.selfN++;
+        if (e.statusLabel === "Pending Approval") {
+          s.pending += e.amount;
+          s.pendingN++;
+        }
+      }
+    });
+    return s;
+  }, [allExpenses]);
+
+  // summary (filtered)
   const summary = useMemo(() => {
     const s = { total: 0, totalN: 0, company: 0, companyN: 0, self: 0, selfN: 0, pending: 0, pendingN: 0 };
     filtered.forEach((e) => {
@@ -517,34 +604,141 @@ export const TripExpenses: React.FC = () => {
         <StatCard
           icon={<Receipt size={18} />}
           label="Total Expenses"
-          value={loading ? "..." : inr(summary.total)}
-          subtitle={`${summary.totalN} logged expenses`}
+          value={loading ? "..." : inr(topSummary.total)}
+          subtitle={`${topSummary.totalN} logged expenses`}
           iconTheme="green"
         />
         <StatCard
           icon={<CreditCard size={18} />}
           label="Company Paid"
-          value={loading ? "..." : inr(summary.company)}
-          subtitle={`Card + UPI · ${summary.companyN} expenses`}
+          value={loading ? "..." : inr(topSummary.company)}
+          subtitle={`Card + UPI · ${topSummary.companyN} expenses`}
           iconTheme="blue"
         />
         <StatCard
           icon={<Wallet size={18} />}
           label="Self Expenses"
-          value={loading ? "..." : inr(summary.self)}
-          subtitle={`${summary.selfN} claims`}
+          value={loading ? "..." : inr(topSummary.self)}
+          subtitle={`${topSummary.selfN} claims`}
           iconTheme="gold"
         />
         <StatCard
           icon={<Clock size={18} />}
           label="Pending Approval"
-          value={loading ? "..." : inr(summary.pending)}
-          subtitle={`${summary.pendingN} awaiting review`}
-          change={summary.pendingN > 0 ? `${summary.pendingN} Pending` : undefined}
-          isPositive={summary.pendingN === 0}
+          value={loading ? "..." : inr(topSummary.pending)}
+          subtitle={`${topSummary.pendingN} awaiting review`}
+          change={topSummary.pendingN > 0 ? `${topSummary.pendingN} Pending` : undefined}
+          isPositive={topSummary.pendingN === 0}
           iconTheme="default"
         />
       </div>
+
+      {activeTripKey === null ? (
+        /* Trip-wise Selection Grid */
+        <div className="bg-white rounded-2xl border border-gray-200/90 shadow-2xs p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div>
+              <h2 className="text-base font-extrabold text-gray-900 tracking-tight">
+                Select a Trip to View Expenses
+              </h2>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Expenses are grouped by trip so you can review and approve claims one trip at a time.
+              </p>
+            </div>
+            <span className="px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold">
+              {tripBuckets.length} {tripBuckets.length === 1 ? "Trip" : "Trips"}
+            </span>
+          </div>
+
+          {loading ? (
+            <div className="py-12 text-center text-xs text-gray-500">Loading trips...</div>
+          ) : tripBuckets.length === 0 ? (
+            <div className="py-12 text-center text-xs text-gray-500">
+              No trip expenses logged yet.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {tripBuckets.map((tb) => (
+                <button
+                  key={tb.tripKey}
+                  type="button"
+                  onClick={() => setActiveTripKey(tb.tripKey)}
+                  className="text-left bg-white hover:bg-emerald-50/30 border border-gray-200 hover:border-emerald-300 rounded-2xl p-4 transition-all shadow-2xs hover:shadow-sm cursor-pointer flex flex-col justify-between gap-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-extrabold text-gray-900">{tb.tripName}</div>
+                      <div className="text-xs text-gray-500 mt-0.5">
+                        {tb.captainIds.size} {tb.captainIds.size === 1 ? "Captain" : "Captains"} • {tb.totalN} {tb.totalN === 1 ? "Expense" : "Expenses"}
+                      </div>
+                    </div>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-gray-100 text-gray-700 text-[11px] font-bold shrink-0">
+                      Open <ChevronRight size={14} />
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 pt-2 border-t border-gray-100 text-xs">
+                    <div>
+                      <div className="text-[10.5px] text-gray-500 uppercase font-semibold">Total</div>
+                      <div className="font-bold text-gray-900">{inr(tb.total)}</div>
+                    </div>
+                    <div>
+                      <div className="text-[10.5px] text-gray-500 uppercase font-semibold">Company</div>
+                      <div className="font-bold text-blue-700">{inr(tb.company)}</div>
+                    </div>
+                    <div>
+                      <div className="text-[10.5px] text-gray-500 uppercase font-semibold">Self</div>
+                      <div className="font-bold text-amber-700">{inr(tb.self)}</div>
+                    </div>
+                  </div>
+
+                  {tb.pendingN > 0 && (
+                    <div className="pt-2 border-t border-gray-100 text-[11px] flex items-center justify-between">
+                      <span className="font-semibold text-amber-800">Pending Approval</span>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-bold">
+                        {inr(tb.pending)} ({tb.pendingN})
+                      </span>
+                    </div>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          {/* Selected Trip Header Bar */}
+          <div className="bg-white rounded-2xl border border-gray-200/90 shadow-2xs p-4 mb-5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setActiveTripKey(null)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold cursor-pointer transition-colors"
+              >
+                <ArrowLeft size={15} />
+                <span>All Trips</span>
+              </button>
+              <div>
+                <div className="text-sm font-extrabold text-gray-900">
+                  {activeTripBucket?.tripName || "Selected Trip"}
+                </div>
+                <div className="text-xs text-gray-500">
+                  {activeTripBucket?.captainIds.size || 0} Captain(s) • {summary.totalN} Expense(s)
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="px-2.5 py-1 rounded-full bg-gray-100 text-gray-800 font-bold">
+                Total: {inr(summary.total)}
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-blue-50 text-blue-800 border border-blue-200 font-bold">
+                Company: {inr(summary.company)}
+              </span>
+              <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-bold">
+                Self: {inr(summary.self)}
+              </span>
+            </div>
+          </div>
 
       {/* 3. Pending Approvals Queue Card */}
       <div style={{ marginBottom: "24px" }}>
@@ -1012,14 +1206,7 @@ export const TripExpenses: React.FC = () => {
                   </button>
 
                   {/* Middle: Summary Metrics Badges */}
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "10px",
-                      flexWrap: "wrap",
-                    }}
-                  >
+                  <div className="te-captain-metrics">
                     <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "6px 12px", textAlign: "center" }}>
                       <div style={{ fontSize: "10px", fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>Total</div>
                       <div style={{ fontSize: "13.5px", fontWeight: 800, color: "#0f172a" }}>{inr(c.total)}</div>
@@ -1096,8 +1283,8 @@ export const TripExpenses: React.FC = () => {
                           </div>
                         </div>
 
-                        {/* Structured Table (Explicit column widths with spacing) */}
-                        <div style={{ overflowX: "auto" }}>
+                        {/* Desktop Structured Table */}
+                        <div className="te-desktop-table">
                           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
                             <thead>
                               <tr style={{ background: "#ffffff", borderBottom: "1px solid #e2e8f0", textAlign: "left" }}>
@@ -1233,6 +1420,81 @@ export const TripExpenses: React.FC = () => {
                             </tbody>
                           </table>
                         </div>
+
+                        {/* Mobile Expense Cards */}
+                        <div className="te-mobile-cards">
+                          {d.items.map((e) => (
+                            <div key={e._id} className="te-mobile-card">
+                              <div className="te-mobile-top">
+                                <div className="te-mobile-title">
+                                  {e.receiptUrl ? (
+                                    <span
+                                      title="Receipt attached"
+                                      style={{
+                                        color: "#166534",
+                                        background: "#f0fdf4",
+                                        padding: "3px 6px",
+                                        borderRadius: "4px",
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                      }}
+                                    >
+                                      <Paperclip size={12} />
+                                    </span>
+                                  ) : null}
+                                  <span>{e.title}</span>
+                                </div>
+                                <span className="te-mobile-amount">{inr(e.amount)}</span>
+                              </div>
+
+                              <div className="te-mobile-trip">
+                                <strong>{e.tripName}</strong> • {e.tripDate}
+                              </div>
+
+                              <div className="te-mobile-badges">
+                                <div className="te-mobile-badges-left">
+                                  <span
+                                    style={{
+                                      background: "#f1f5f9",
+                                      padding: "3px 8px",
+                                      borderRadius: "6px",
+                                      fontSize: "11px",
+                                      fontWeight: 500,
+                                      color: "#334155",
+                                    }}
+                                  >
+                                    {e.expenseType}
+                                  </span>
+                                  <span
+                                    style={{
+                                      fontSize: "11px",
+                                      fontWeight: 600,
+                                      padding: "3px 8px",
+                                      borderRadius: "6px",
+                                      background: modeBadgeStyle[e.paymentMode]?.bg || "#f1f5f9",
+                                      color: modeBadgeStyle[e.paymentMode]?.text || "#334155",
+                                      border: `1px solid ${modeBadgeStyle[e.paymentMode]?.border || "#e2e8f0"}`,
+                                      whiteSpace: "nowrap",
+                                    }}
+                                  >
+                                    {modeLabel(e.paymentMode)}
+                                  </span>
+                                  <StatusPill s={e.statusLabel} />
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => setDrawerId(e._id)}
+                                  className="admin-btn admin-btn-secondary"
+                                  style={{ padding: "5px 10px", fontSize: "11.5px" }}
+                                >
+                                  <Eye size={12} />
+                                  <span>Details</span>
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -1306,6 +1568,8 @@ export const TripExpenses: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
 
       {/* Screen 3: Details Drawer */}

@@ -25,18 +25,39 @@ function getStaffAlertRecipients() {
     .filter(Boolean);
 }
 
+const DEFAULT_APPROVED_WHATSAPP_TEMPLATES = [
+  "traviska_invoice_v1",
+  "traviska_booking_invoice",
+  "traviska_refund_initiated",
+  "traviska_refund_completed",
+  "traviska_booking_cancelled",
+  "traviska_company_trip_cancelled",
+  "traviska_reschedule_request_received",
+  "traviska_reschedule_confirmed",
+  "traviska_reschedule_rejected",
+  "traviska_reschedule_proposed",
+  "traviska_payment_request_v1",
+  "traviska_payment_reminder_v1",
+  "traviska_payment_request_expired_v1",
+  "traviska_captain_otp",
+  "traviska_captain_assigned_v1",
+  "traviska_captain_trip_group_v1",
+  "traviska_captain_assigned_group_v1",
+  "traviska_departure_group_v1",
+  "traviska_partial_payment_v1",
+  "traviska_balance_cleared_v1",
+].join(",");
+
 /**
  * Safe feature gate for Meta WhatsApp Utility templates.
  * Only templates explicitly configured in WHATSAPP_APPROVED_TEMPLATES (comma-separated)
- * or approved existing templates (traviska_invoice_v1, traviska_refund_initiated, traviska_refund_completed)
- * are allowed to be dispatched automatically.
+ * or approved Traviska templates are allowed to be dispatched automatically.
  */
 function isWhatsAppTemplateApproved(templateName) {
   if (!templateName) return false;
   const approvedSet = new Set(
     String(
-      process.env.WHATSAPP_APPROVED_TEMPLATES ||
-        "traviska_invoice_v1,traviska_booking_invoice,traviska_refund_initiated,traviska_refund_completed"
+      process.env.WHATSAPP_APPROVED_TEMPLATES || DEFAULT_APPROVED_WHATSAPP_TEMPLATES
     )
       .split(",")
       .map((s) => s.trim())
@@ -131,7 +152,11 @@ async function deliverOutboxWhatsApp(outboxDoc) {
   outboxDoc.attempts = (outboxDoc.attempts || 0) + 1;
   outboxDoc.lastAttemptAt = new Date();
 
-  if (!isWhatsAppTemplateApproved(outboxDoc.templateName)) {
+  const allowDevTextFallback =
+    process.env.NODE_ENV !== "production" &&
+    process.env.WHATSAPP_DEV_TEXT_FALLBACK === "true";
+
+  if (!isWhatsAppTemplateApproved(outboxDoc.templateName) && !allowDevTextFallback) {
     outboxDoc.status = "Failed";
     outboxDoc.provider = "meta";
     outboxDoc.lastError = `Template '${outboxDoc.templateName}' is awaiting Meta approval (not in WHATSAPP_APPROVED_TEMPLATES).`;
@@ -162,30 +187,43 @@ async function deliverOutboxWhatsApp(outboxDoc) {
   const lang = (process.env.WHATSAPP_TEMPLATE_LANG || "en").trim();
 
   try {
+    const useDevText = !isWhatsAppTemplateApproved(outboxDoc.templateName) && allowDevTextFallback;
+    const bodyPayload = useDevText
+      ? {
+          messaging_product: "whatsapp",
+          to: parsed.waDigits,
+          type: "text",
+          text: {
+            preview_url: true,
+            body: `[LOCAL TEST • ${outboxDoc.templateName}]\n${(outboxDoc.templateParams || []).map((p, i) => `${i + 1}. ${sanitizeTemplateParam(p)}`).join("\n")}`,
+          },
+        }
+      : {
+          messaging_product: "whatsapp",
+          to: parsed.waDigits,
+          type: "template",
+          template: {
+            name: outboxDoc.templateName,
+            language: { code: lang },
+            components: [
+              {
+                type: "body",
+                parameters: (outboxDoc.templateParams || []).map((p) => ({
+                  type: "text",
+                  text: sanitizeTemplateParam(p),
+                })),
+              },
+            ],
+          },
+        };
+
     const res = await fetch(`https://graph.facebook.com/${apiVer}/${phoneId}/messages`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        messaging_product: "whatsapp",
-        to: parsed.waDigits,
-        type: "template",
-        template: {
-          name: outboxDoc.templateName,
-          language: { code: lang },
-          components: [
-            {
-              type: "body",
-              parameters: (outboxDoc.templateParams || []).map((p) => ({
-                type: "text",
-                text: sanitizeTemplateParam(p),
-              })),
-            },
-          ],
-        },
-      }),
+      body: JSON.stringify(bodyPayload),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -259,8 +297,15 @@ async function queueAndSendWhatsApp({
   templateName,
   templateParams = [],
   idempotencyKey,
+  forceIfPhonePresent = false,
 }) {
-  if (!booking || booking.whatsappOptIn !== true) {
+  if (!booking) {
+    return null;
+  }
+  if (booking.whatsappOptIn !== true && !forceIfPhonePresent) {
+    return null;
+  }
+  if (!booking.phone || !String(booking.phone).trim()) {
     return null;
   }
   if (idempotencyKey) {

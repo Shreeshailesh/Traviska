@@ -7,9 +7,34 @@ import {
   ChevronDown,
   CheckCircle2,
   Shield,
+  Heart,
+  Info,
 } from "lucide-react";
 import { TitleBrush } from "./HomeIllustrations";
 import type { TripSectionData } from "./AdminTripSectionsEditor";
+import { usePolicyModal } from "../context/PolicyModalContext";
+
+function PolicySectionModalTrigger({ tab }: { tab: "cancellation" | "terms" }) {
+  const { openPolicyModal } = usePolicyModal();
+  return (
+    <button
+      type="button"
+      onClick={() => openPolicyModal(tab)}
+      style={{
+        background: "none",
+        border: "none",
+        padding: 0,
+        color: "#166534",
+        fontSize: "13px",
+        fontWeight: 700,
+        textDecoration: "underline",
+        cursor: "pointer",
+      }}
+    >
+      View Complete {tab === "cancellation" ? "Cancellation, Refund & Rescheduling Policy" : "Terms & Conditions"} →
+    </button>
+  );
+}
 
 interface TripDetailSectionsProps {
   safetyInformation?: TripSectionData;
@@ -64,14 +89,18 @@ const DEFAULT_POLICIES = {
 
 export default function TripDetailSections({
   safetyInformation,
+  whyChooseUs,
   cancellationPolicy,
   termsAndConditions,
+  importantNotes,
 }: TripDetailSectionsProps) {
   // All 3 accordions open by default as in Image 1
   const [expanded, setExpanded] = useState<Record<string, boolean>>({
     cancellationPolicy: true,
     termsAndConditions: true,
     safetyInformation: true,
+    whyChooseUs: true,
+    importantNotes: true,
   });
 
   const toggleSection = (key: string) => {
@@ -133,6 +162,40 @@ export default function TripDetailSections({
         DEFAULT_POLICIES.safetyInformation.items
       ),
     },
+    ...(getSectionPoints(whyChooseUs, []).length > 0
+      ? [
+          {
+            key: "whyChooseUs",
+            meta: {
+              title: "Why Choose Us",
+              subtitle: "What makes this Traviska expedition special.",
+              iconColor: "#2563eb",
+              iconBg: "#eff6ff",
+              waveFill: "#93c5fd",
+              items: [],
+            },
+            icon: <Heart size={22} color="#2563eb" />,
+            points: getSectionPoints(whyChooseUs, []),
+          },
+        ]
+      : []),
+    ...(getSectionPoints(importantNotes, []).length > 0
+      ? [
+          {
+            key: "importantNotes",
+            meta: {
+              title: "Important Notes",
+              subtitle: "Essential travel tips and preparation guidelines.",
+              iconColor: "#059669",
+              iconBg: "#ecfdf5",
+              waveFill: "#6ee7b7",
+              items: [],
+            },
+            icon: <Info size={22} color="#059669" />,
+            points: getSectionPoints(importantNotes, []),
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -233,6 +296,13 @@ export default function TripDetailSections({
                       </li>
                     ))}
                   </ul>
+                  {(key === "cancellationPolicy" || key === "termsAndConditions") && (
+                    <div style={{ marginTop: "12px" }}>
+                      <PolicySectionModalTrigger
+                        tab={key === "cancellationPolicy" ? "cancellation" : "terms"}
+                      />
+                    </div>
+                  )}
                 </div>
               )}
             </div>

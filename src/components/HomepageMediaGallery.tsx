@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import axios from "axios";
-import { Camera, Film, ZoomIn, X, ChevronLeft, ChevronRight, Play } from "lucide-react";
+import { Camera, ZoomIn, X, ChevronLeft, ChevronRight, Play } from "lucide-react";
 import { API_BASE_URL } from "../api";
 import { getOptimizedMediaUrl } from "../lib/mediaUrl";
 import { TitleBrush } from "./HomeIllustrations";
@@ -140,16 +140,31 @@ const FALLBACK_BOTTOM_ITEMS: GalleryMediaItem[] = [
   },
 ];
 
+// Helper to check if a title is a raw camera/file name (e.g. IMG_2374.jpeg)
+const isRawFilename = (title?: string): boolean => {
+  if (!title) return true;
+  const trimmed = title.trim();
+  if (!trimmed) return true;
+  if (/\.(jpe?g|png|webp|gif|mp4|mov|webm|heic|avif)$/i.test(trimmed)) return true;
+  if (/^(IMG|DSC|VID|MOV|PXL|DJI|WhatsApp|Screenshot|image|video)[_\-\s]?\d+/i.test(trimmed)) {
+    return true;
+  }
+  return false;
+};
+
+export const getCleanTitle = (title?: string): string => {
+  if (!title || isRawFilename(title)) return "";
+  return title.trim();
+};
+
 // Memoized Media Card: Prevents any re-rendering or layout recalculation while tracks are animating
 interface MediaCardProps {
   item: GalleryMediaItem;
-  isDuplicate: boolean;
-  isSectionVisible: boolean;
   onOpenLightbox: (item: GalleryMediaItem) => void;
 }
 
 const MediaCard: React.FC<MediaCardProps> = React.memo(
-  ({ item, isDuplicate, isSectionVisible, onOpenLightbox }) => {
+  ({ item, onOpenLightbox }) => {
     const isVideo = item.mediaType === "video";
     const videoRef = useRef<HTMLVideoElement>(null);
 
@@ -163,87 +178,60 @@ const MediaCard: React.FC<MediaCardProps> = React.memo(
     );
 
     const posterUrl = useMemo(() => getVideoPosterUrl(item), [item]);
+    const cleanTitle = useMemo(() => getCleanTitle(item.title), [item.title]);
 
-    // Handle video playback without blocking GPU compositor
     useEffect(() => {
       const video = videoRef.current;
       if (!video || !isVideo) return;
-
-      if (!isSectionVisible) {
-        video.pause();
-        return;
+      const playPromise = video.play();
+      if (playPromise !== undefined) {
+        playPromise.catch(() => {});
       }
-
-      // Primary group plays muted smoothly, while duplicate group stays poster-only
-      if (!isDuplicate) {
-        const playPromise = video.play();
-        if (playPromise !== undefined) {
-          playPromise.catch(() => {
-            // Autoplay policy fallback
-          });
-        }
-      }
-    }, [isSectionVisible, isDuplicate, isVideo]);
-
-    const handleMouseEnter = () => {
-      if (videoRef.current && isVideo) {
-        videoRef.current.play().catch(() => {});
-      }
-    };
-
-    const handleMouseLeave = () => {
-      if (videoRef.current && isVideo && isDuplicate) {
-        videoRef.current.pause();
-      }
-    };
+    }, [isVideo]);
 
     return (
       <div
         className="gallery-media-card"
         onClick={() => onOpenLightbox(item)}
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
         role="button"
         tabIndex={0}
         onKeyDown={(e) => e.key === "Enter" && onOpenLightbox(item)}
-        aria-label={item.title || (isVideo ? "Travel Video" : "Traviska Photo")}
+        aria-label={cleanTitle || (isVideo ? "Travel Video" : "Traviska Photo")}
       >
-        {/* Render optimized media */}
-        {isVideo && !isDuplicate ? (
+        {/* Render optimized media consistently across both groups for seamless loop */}
+        {isVideo ? (
           <video
             ref={videoRef}
-            src={isSectionVisible ? optimizedVideoUrl : undefined}
+            src={optimizedVideoUrl}
             poster={posterUrl || optimizedImageUrl}
             className="gallery-card-media-element"
+            autoPlay
             muted
             loop
             playsInline
-            preload={isSectionVisible ? "metadata" : "none"}
+            preload="metadata"
           />
         ) : (
           <img
-            src={isVideo ? posterUrl || optimizedImageUrl : optimizedImageUrl}
-            alt={item.title || "Traviska Moment"}
+            src={optimizedImageUrl}
+            alt={cleanTitle || "Traviska Moment"}
             className="gallery-card-media-element"
-            loading="lazy"
+            loading="eager"
             decoding="async"
             width={320}
             height={215}
           />
         )}
 
-        {/* Card Overlay with Badges & Action */}
+        {/* Card Overlay with Action (No Photo/Video tags or raw filenames) */}
         <div className="gallery-card-overlay">
-          <div className="gallery-card-top-bar">
-            <span className="gallery-card-type-badge">
-              {isVideo ? <Film size={11} /> : <Camera size={11} />}
-              {isVideo ? "Video" : "Photo"}
-            </span>
-          </div>
+          <div className="gallery-card-top-bar" />
           <div className="gallery-card-bottom-bar">
-            <span className="gallery-card-caption">
-              {item.title || (isVideo ? "Travel Video" : "Traviska Memory")}
-            </span>
+            {cleanTitle ? (
+              <span className="gallery-card-caption">{cleanTitle}</span>
+            ) : (
+              <span />
+            )}
             <div className="gallery-card-zoom-icon">
               {isVideo ? <Play size={13} fill="currentColor" /> : <ZoomIn size={13} />}
             </div>
@@ -260,7 +248,6 @@ export const HomepageMediaGallery: React.FC = () => {
   const [topItems, setTopItems] = useState<GalleryMediaItem[]>([]);
   const [bottomItems, setBottomItems] = useState<GalleryMediaItem[]>([]);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
-  const [isSectionVisible, setIsSectionVisible] = useState(false);
   const sectionRef = useRef<HTMLElement>(null);
 
   // Fetch gallery items from backend with localStorage SWR cache
@@ -342,26 +329,6 @@ export const HomepageMediaGallery: React.FC = () => {
     });
   }, [topItems, bottomItems]);
 
-  // Observer to pause videos when outside viewport
-  useEffect(() => {
-    const sectionEl = sectionRef.current;
-    if (!sectionEl) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          setIsSectionVisible(entry.isIntersecting);
-        });
-      },
-      { threshold: 0.05 }
-    );
-
-    observer.observe(sectionEl);
-    return () => {
-      observer.disconnect();
-    };
-  }, []);
-
   const openLightboxForItem = useCallback(
     (item: GalleryMediaItem) => {
       const idx = allUniqueItems.findIndex(
@@ -420,19 +387,21 @@ export const HomepageMediaGallery: React.FC = () => {
         </p>
       </div>
 
-      {/* Dual Row Seamless Marquee Container */}
+      {/* Dual Row Seamless Marquee Container (Pauses ONLY when a card is clicked / lightbox open) */}
       <div className="gallery-rows-wrapper">
         {/* ROW 1: Moves Left to Right */}
-        <div className="gallery-row-container top-row-wrapper" title="Hover to pause">
-          <div className="gallery-marquee-track track-move-right">
+        <div className="gallery-row-container top-row-wrapper">
+          <div
+            className={`gallery-marquee-track track-move-right ${
+              lightboxIndex !== null ? "is-paused" : ""
+            }`}
+          >
             {/* Primary Group */}
             <div className="gallery-marquee-group">
               {topGroupItems.map((item, index) => (
                 <MediaCard
                   key={`top-g1-${item._id || item.id || index}-${index}`}
                   item={item}
-                  isDuplicate={false}
-                  isSectionVisible={isSectionVisible}
                   onOpenLightbox={openLightboxForItem}
                 />
               ))}
@@ -443,8 +412,6 @@ export const HomepageMediaGallery: React.FC = () => {
                 <MediaCard
                   key={`top-g2-${item._id || item.id || index}-${index}`}
                   item={item}
-                  isDuplicate={true}
-                  isSectionVisible={isSectionVisible}
                   onOpenLightbox={openLightboxForItem}
                 />
               ))}
@@ -453,16 +420,18 @@ export const HomepageMediaGallery: React.FC = () => {
         </div>
 
         {/* ROW 2: Moves Right to Left */}
-        <div className="gallery-row-container bottom-row-wrapper" title="Hover to pause">
-          <div className="gallery-marquee-track track-move-left">
+        <div className="gallery-row-container bottom-row-wrapper">
+          <div
+            className={`gallery-marquee-track track-move-left ${
+              lightboxIndex !== null ? "is-paused" : ""
+            }`}
+          >
             {/* Primary Group */}
             <div className="gallery-marquee-group">
               {bottomGroupItems.map((item, index) => (
                 <MediaCard
                   key={`bot-g1-${item._id || item.id || index}-${index}`}
                   item={item}
-                  isDuplicate={false}
-                  isSectionVisible={isSectionVisible}
                   onOpenLightbox={openLightboxForItem}
                 />
               ))}
@@ -473,8 +442,6 @@ export const HomepageMediaGallery: React.FC = () => {
                 <MediaCard
                   key={`bot-g2-${item._id || item.id || index}-${index}`}
                   item={item}
-                  isDuplicate={true}
-                  isSectionVisible={isSectionVisible}
                   onOpenLightbox={openLightboxForItem}
                 />
               ))}
@@ -555,7 +522,7 @@ export const HomepageMediaGallery: React.FC = () => {
             {/* Caption & Counter */}
             <div className="gallery-lightbox-footer">
               <span className="gallery-lightbox-title">
-                {activeLightboxItem.title || "Traviska Moments"}
+                {getCleanTitle(activeLightboxItem.title) || "Traviska Moments"}
               </span>
               <span className="gallery-lightbox-counter">
                 {lightboxIndex + 1} / {allUniqueItems.length}

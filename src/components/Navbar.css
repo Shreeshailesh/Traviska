@@ -5,29 +5,54 @@
 
 .navbar {
   position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(1240px, calc(100vw - 40px));
+  border-radius: 9999px;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 14px 40px;
-  background: #1a2a1a;
+  padding: 10px 22px;
+  background: rgba(11, 31, 18, 0.84);
+  backdrop-filter: blur(18px);
+  border: 1px solid rgba(168, 224, 99, 0.22);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
   z-index: 1000;
   box-sizing: border-box;
-  transition: all 0.35s ease;
+  transition:
+    background-color 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 500ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 300ms cubic-bezier(0.22, 1, 0.36, 1);
   gap: 16px;
   flex-wrap: wrap;
+  font-family: "Manrope", "Outfit", system-ui, sans-serif;
 }
 
 .navbar-transparent {
-  background: rgba(20, 40, 20, 0.65);
-  backdrop-filter: blur(8px);
+  background: rgba(11, 31, 18, 0.62);
+  backdrop-filter: blur(18px);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.navbar.navbar-transparent-page {
+  background: rgba(11, 31, 18, 0.16);
+  backdrop-filter: blur(12px);
+  border-color: rgba(255, 255, 255, 0.2);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+
+.navbar.navbar-transparent-page.scrolled {
+  background: rgba(11, 31, 18, 0.45);
+  backdrop-filter: blur(16px);
+  border-color: rgba(168, 224, 99, 0.24);
 }
 
 .navbar.scrolled {
-  background: #1a2a1a;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+  background: rgba(11, 31, 18, 0.94);
+  backdrop-filter: blur(18px);
+  border-color: rgba(168, 224, 99, 0.28);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.34);
 }
 
 /* ---------- LOGO SECTION ---------- */
@@ -475,6 +500,14 @@
   }
 
   .navbar {
+    top: 0;
+    left: 0;
+    transform: none;
+    width: 100%;
+    border-radius: 0;
+    border-left: none;
+    border-right: none;
+    border-top: none;
     padding: 12px 20px;
   }
 
@@ -518,6 +551,29 @@
 
   .navbar .nav-links.open {
     display: flex;
+    background: rgba(11, 31, 18, 0.96);
+    backdrop-filter: blur(18px);
+  }
+
+  .navbar .nav-links.open a {
+    animation: navLinkEntrance 400ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .navbar .nav-links.open a:nth-child(1) { animation-delay: 60ms; }
+  .navbar .nav-links.open a:nth-child(2) { animation-delay: 120ms; }
+  .navbar .nav-links.open a:nth-child(3) { animation-delay: 180ms; }
+  .navbar .nav-links.open a:nth-child(4) { animation-delay: 240ms; }
+  .navbar .nav-links.open a:nth-child(5) { animation-delay: 300ms; }
+
+  @keyframes navLinkEntrance {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 24px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
   }
 
   .navbar .nav-links a {

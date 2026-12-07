@@ -27,12 +27,14 @@ import {
   Check,
   Copy,
   Share2,
+  CreditCard,
 } from "lucide-react";
 
 import { API_BASE_URL } from "../../api";
 import { StatusBadge } from "../ui/StatusBadge";
 import { Drawer } from "../ui/Drawer";
 import { Modal } from "../ui/Modal";
+import PaymentCollectionPanel from "../../components/PaymentCollectionPanel";
 import "../admin.css";
 
 // Types
@@ -103,6 +105,15 @@ export interface BookingItem {
   couponCode?: string | null;
   discountAmount?: number;
   paymentStatus: "Paid" | "Pending" | "Failed";
+  bookingPaymentState?: string;
+  paidAmount?: number;
+  outstandingAmount?: number;
+  captainCollection?: {
+    collected?: boolean;
+    collectedByCaptainName?: string;
+    collectedAmount?: number;
+    collectionMode?: string;
+  } | null;
   paymentMethod: string;
   paymentReference: string;
   status: "Pending" | "Confirmed" | "Cancelled";
@@ -144,16 +155,15 @@ export const Bookings: React.FC = () => {
   // Bookings list state
   const [bookings, setBookings] = useState<BookingItem[]>([]);
   const [bookingsLoading, setBookingsLoading] = useState<boolean>(true);
-  const [tabCounts, setTabCounts] = useState({ booked: 0, rescheduled: 0, cancelled: 0, total: 0 });
+  const [tabCounts, setTabCounts] = useState({ booked: 0, partiallyPaid: 0, rescheduled: 0, cancelled: 0, total: 0 });
   const [availablePickups, setAvailablePickups] = useState<string[]>([]);
 
-  // Sub-tabs in table: "booked" | "rescheduled" | "cancelled"
-  const [activeTab, setActiveTab] = useState<"booked" | "rescheduled" | "cancelled">("booked");
+  // Sub-tabs in table: "booked" | "partiallyPaid" | "rescheduled" | "cancelled"
+  const [activeTab, setActiveTab] = useState<"booked" | "partiallyPaid" | "rescheduled" | "cancelled">("booked");
 
   // Filters for bookings table
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [selectedPickup, setSelectedPickup] = useState<string>("all");
-  const [rescheduleMode, setRescheduleMode] = useState<"propose" | "direct">("propose");
   const [cancelSource, setCancelSource] = useState<"Customer" | "Traviska">("Customer");
   const [selectedStatus, setSelectedStatus] = useState<string>("all");
   const [bookingsPage, setBookingsPage] = useState<number>(1);
@@ -161,6 +171,7 @@ export const Bookings: React.FC = () => {
 
   // Modals & Drawers
   const [viewingBooking, setViewingBooking] = useState<BookingItem | null>(null);
+  const [paymentCollectionBookingId, setPaymentCollectionBookingId] = useState<string | null>(null);
   const [rescheduleBooking, setRescheduleBooking] = useState<BookingItem | null>(null);
   const [targetRescheduleSlotId, setTargetRescheduleSlotId] = useState<string>("");
   const [rescheduleReason, setRescheduleReason] = useState<string>("Customer requested date change");
@@ -177,10 +188,18 @@ export const Bookings: React.FC = () => {
   const [manualCustomerPhone, setManualCustomerPhone] = useState("");
   const [manualCustomerEmail, setManualCustomerEmail] = useState("");
   const [manualSlotId, setManualSlotId] = useState("");
+  const [manualTravellersCount, setManualTravellersCount] = useState<number>(1);
+  const [manualTravellerDetails, setManualTravellerDetails] = useState<
+    Array<{ name: string; phone: string; gender: "Male" | "Female" | "Other"; age: string }>
+  >([{ name: "", phone: "", gender: "Male", age: "25" }]);
   const [manualPickup, setManualPickup] = useState("Majestic, Bengaluru – 10:00 PM");
+  const [manualPickupOptions, setManualPickupOptions] = useState<Array<{ _id: string; name: string; effectivePickupTime?: string; pickupTime?: string }>>([]);
+  const [manualPickupId, setManualPickupId] = useState<string>("");
   const [manualPaymentMethod, setManualPaymentMethod] = useState<"UPI" | "Bank Transfer" | "Cash">("UPI");
   const [manualPaymentRef, setManualPaymentRef] = useState("");
-  const [manualConfirmed, setManualConfirmed] = useState(true);
+  const [manualConfirmed, setManualConfirmed] = useState(false);
+  const [manualPaymentOption, setManualPaymentOption] = useState<"full" | "partial">("full");
+  const [manualPartialAmount, setManualPartialAmount] = useState<string>("");
   const [manualRequests, setManualRequests] = useState("");
   const [manualWhatsappOptIn, setManualWhatsappOptIn] = useState(false);
   const [manualSubmitting, setManualSubmitting] = useState(false);
@@ -387,10 +406,7 @@ export const Bookings: React.FC = () => {
     const token = localStorage.getItem("token");
 
     try {
-      const endpoint =
-        rescheduleMode === "propose"
-          ? `${API_BASE_URL}/api/admin/bookings/${rescheduleBooking._id}/propose-reschedule`
-          : `${API_BASE_URL}/admin/bookings/${rescheduleBooking._id}/reschedule`;
+      const endpoint = `${API_BASE_URL}/admin/bookings/${rescheduleBooking._id}/reschedule`;
       const res = await axios.post(
         endpoint,
         {
@@ -604,7 +620,7 @@ export const Bookings: React.FC = () => {
         { headers: token ? { Authorization: `Bearer ${token}` } : {} }
       );
       if (res.data?.success) {
-        const { sentCount, skippedOptInCount, failedCount, results } = res.data;
+        const { sentCount, skippedOptInCount, failedCount, captainSentCount = 0, results } = res.data;
         const sentBookingIds = (results || [])
           .filter((r: any) => r.status === "API Accepted")
           .map((r: any) => r.bookingId);
@@ -612,7 +628,7 @@ export const Bookings: React.FC = () => {
           setBroadcastSentIds((prev) => Array.from(new Set([...prev, ...sentBookingIds])));
         }
         setMetaBroadcastSummary(
-          `Meta Cloud API Broadcast: ${sentCount} Sent • ${skippedOptInCount} Skipped (No Opt-In) • ${failedCount} Failed`
+          `Meta Cloud API Broadcast: ${sentCount} Customer(s) Sent • ${captainSentCount} Captain(s) Sent • ${skippedOptInCount} Skipped (No Opt-In) • ${failedCount} Failed`
         );
       }
     } catch (err: any) {
@@ -799,6 +815,20 @@ export const Bookings: React.FC = () => {
     setTimeout(() => setMessageCopied(false), 2000);
   };
 
+  // Sync manualTravellerDetails length with manualTravellersCount
+  useEffect(() => {
+    setManualTravellerDetails((prev) => {
+      const next = [...prev];
+      while (next.length < manualTravellersCount) {
+        next.push({ name: "", phone: "", gender: "Male", age: "" });
+      }
+      if (next.length > manualTravellersCount) {
+        next.length = manualTravellersCount;
+      }
+      return next;
+    });
+  }, [manualTravellersCount]);
+
   // Manual booking submission
   const handleCreateManualBooking = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -810,11 +840,30 @@ export const Bookings: React.FC = () => {
       alert("Please select a valid trip departure slot");
       return;
     }
+    for (let i = 0; i < manualTravellersCount; i += 1) {
+      const t = manualTravellerDetails[i] || { name: "", phone: "", gender: "Male", age: "" };
+      const tName = (i === 0 ? t.name || manualCustomerName : t.name).trim();
+      if (!tName) {
+        alert(`Please enter full name for Traveller ${i + 1}`);
+        return;
+      }
+      if (!t.age || Number(t.age) < 1) {
+        alert(`Please enter a valid age for Traveller ${i + 1}`);
+        return;
+      }
+    }
 
     setManualSubmitting(true);
     const token = localStorage.getItem("token");
 
     try {
+      const normalizedTravellers = manualTravellerDetails.slice(0, manualTravellersCount).map((t, idx) => ({
+        name: (idx === 0 ? t.name || manualCustomerName : t.name).trim(),
+        phone: (idx === 0 ? t.phone || manualCustomerPhone : t.phone).trim(),
+        gender: t.gender || "Male",
+        age: String(t.age || "25").trim(),
+      }));
+
       const res = await axios.post(
         `${API_BASE_URL}/admin/manual-bookings`,
         {
@@ -822,19 +871,18 @@ export const Bookings: React.FC = () => {
           phone: manualCustomerPhone.trim(),
           email: manualCustomerEmail.trim(),
           slotId: manualSlotId,
-          travellers: 1,
-          travellerDetails: [
-            {
-              name: manualCustomerName.trim(),
-              phone: manualCustomerPhone.trim(),
-              gender: "Male",
-              age: "25",
-            },
-          ],
+          travellers: manualTravellersCount,
+          travellerDetails: normalizedTravellers,
           pickupLocation: manualPickup,
+          pickupLocationId: manualPickupId || undefined,
           paymentMethod: manualPaymentMethod,
           paymentReference: manualPaymentRef.trim() || undefined,
           paymentConfirmed: manualConfirmed,
+          paymentOption: manualPaymentOption,
+          partialPaidAmount:
+            manualPaymentOption === "partial" && manualPartialAmount.trim()
+              ? Number(manualPartialAmount)
+              : undefined,
           requests: manualRequests.trim(),
           whatsappOptIn: manualWhatsappOptIn,
         },
@@ -847,15 +895,23 @@ export const Bookings: React.FC = () => {
         const invNum = res.data.invoice?.invoiceNumber;
         const emailStatus = res.data.emailResult?.status;
         const waStatus = res.data.whatsappPreview?.status;
-        alert(
-          invNum
-            ? `Booking created successfully!\nInvoice: ${invNum}\nEmail: ${emailStatus || "—"}\nWhatsApp: ${waStatus || "—"}`
-            : "Booking created successfully!"
-        );
-        setIsAddDrawerOpen(false);
+        const createdBookingId = res.data.booking?._id;
+        if (!manualConfirmed && createdBookingId) {
+          setIsAddDrawerOpen(false);
+          setPaymentCollectionBookingId(createdBookingId);
+        } else {
+          alert(
+            invNum
+              ? `Booking created successfully!\nInvoice: ${invNum}\nEmail: ${emailStatus || "—"}\nWhatsApp: ${waStatus || "—"}`
+              : "Booking created successfully!"
+          );
+          setIsAddDrawerOpen(false);
+        }
         setManualCustomerName("");
         setManualCustomerPhone("");
         setManualCustomerEmail("");
+        setManualTravellersCount(1);
+        setManualTravellerDetails([{ name: "", phone: "", gender: "Male", age: "25" }]);
         setManualPaymentRef("");
         setManualRequests("");
         setManualWhatsappOptIn(false);
@@ -882,6 +938,48 @@ export const Bookings: React.FC = () => {
     });
     return list;
   }, [trips]);
+
+  useEffect(() => {
+    if (!isAddDrawerOpen || !manualSlotId) {
+      if (!manualSlotId) {
+        setManualPickupOptions([]);
+        setManualPickupId("");
+      }
+      return;
+    }
+    const matchedTrip = trips.find((t) => t.departures.some((s) => s._id === manualSlotId));
+    const matchedSlot = matchedTrip?.departures.find((s) => s._id === manualSlotId);
+    const matchedTripId = matchedTrip?._id;
+    if (!matchedTripId) return;
+
+    axios
+      .get(`${API_BASE_URL}/trips/${matchedTripId}/pickups`, {
+        params: {
+          slotId: manualSlotId,
+          date: matchedSlot?.date || undefined,
+          _t: Date.now(),
+        },
+      })
+      .then((res) => {
+        const list = Array.isArray(res.data?.pickupLocations)
+          ? res.data.pickupLocations.filter((p: any) => p.isActive !== false)
+          : [];
+        setManualPickupOptions(list);
+        if (list.length > 0) {
+          const existing = list.find((p: any) => p._id === manualPickupId);
+          const chosen = existing || list[0];
+          const t = chosen.effectivePickupTime || chosen.pickupTime || "";
+          setManualPickupId(chosen._id || "");
+          setManualPickup(t ? `${chosen.name} (${t})` : chosen.name);
+        } else {
+          setManualPickupId("");
+        }
+      })
+      .catch(() => {
+        setManualPickupOptions([]);
+        setManualPickupId("");
+      });
+  }, [isAddDrawerOpen, manualSlotId, trips]);
 
   return (
     <div style={{ width: "100%", paddingBottom: "48px" }}>
@@ -913,22 +1011,30 @@ export const Bookings: React.FC = () => {
             style={{
               display: "inline-flex",
               alignItems: "center",
-              gap: "6px",
-              background: "#25D366",
-              color: "#ffffff",
-              border: "none",
-              borderRadius: "8px",
+              gap: "7px",
+              background: "#ecfdf3",
+              color: "#15803d",
+              border: "1px solid #86efac",
+              borderRadius: "10px",
               padding: "8px 14px",
               fontSize: "13px",
-              fontWeight: 600,
+              fontWeight: 700,
               cursor: "pointer",
-              boxShadow: "0 2px 6px rgba(37, 211, 102, 0.25)",
             }}
             onClick={() => handleOpenDepartureBroadcast(selectedSlotId !== "all" ? selectedSlotId : "")}
-            title="Send WhatsApp Group Invite to departure customers"
+            title="Send WhatsApp Group Invite to departure customers and assigned captains"
           >
+            <span
+              style={{
+                width: "7px",
+                height: "7px",
+                borderRadius: "50%",
+                background: "#16a34a",
+                display: "inline-block",
+              }}
+            />
             <MessageCircle size={15} />
-            <span>Send Group Link to All</span>
+            <span>WhatsApp Group Link</span>
           </button>
 
           <button
@@ -1265,6 +1371,18 @@ export const Bookings: React.FC = () => {
             <button
               type="button"
               onClick={() => {
+                setActiveTab("partiallyPaid");
+                setBookingsPage(1);
+              }}
+              className={`bookings-tab-pill ${activeTab === "partiallyPaid" ? "active" : ""}`}
+            >
+              <CreditCard size={15} />
+              <span>Partially Paid ({tabCounts.partiallyPaid || 0})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
                 setActiveTab("rescheduled");
                 setBookingsPage(1);
               }}
@@ -1374,7 +1492,13 @@ export const Bookings: React.FC = () => {
                         <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
                           <span className="booking-code-badge">{b.bookingCode}</span>
                         </div>
-                        <StatusBadge status={b.paymentStatus} />
+                        <StatusBadge
+                          status={
+                            b.bookingPaymentState === "Partially Paid" || Number(b.outstandingAmount || 0) > 0
+                              ? "Partially Paid"
+                              : b.paymentStatus
+                          }
+                        />
                       </div>
 
                       <div className="booking-mobile-card-body" onClick={() => setViewingBooking(b)}>
@@ -1577,7 +1701,13 @@ export const Bookings: React.FC = () => {
 
                           {/* Payment status badge */}
                           <td>
-                            <StatusBadge status={b.paymentStatus} />
+                            <StatusBadge
+                          status={
+                            b.bookingPaymentState === "Partially Paid" || Number(b.outstandingAmount || 0) > 0
+                              ? "Partially Paid"
+                              : b.paymentStatus
+                          }
+                        />
                           </td>
 
                           {/* Action Buttons */}
@@ -1626,6 +1756,18 @@ export const Bookings: React.FC = () => {
                                 >
                                   <X size={13} />
                                   <span>Cancel</span>
+                                </button>
+                              )}
+
+                              {b.status !== "Cancelled" && b.paymentStatus !== "Paid" && (
+                                <button
+                                  type="button"
+                                  className="booking-action-btn"
+                                  onClick={() => setPaymentCollectionBookingId(b._id)}
+                                  title="Collect payment via link or Dynamic QR"
+                                >
+                                  <CreditCard size={13} />
+                                  <span>Collect Pay</span>
                                 </button>
                               )}
 
@@ -1786,78 +1928,23 @@ export const Bookings: React.FC = () => {
               />
             </div>
 
-            {/* Reschedule Workflow Mode */}
-            <div>
-              <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>
-                Reschedule Type *
-              </label>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
-                <button
-                  type="button"
-                  onClick={() => setRescheduleMode("propose")}
-                  style={{
-                    padding: "9px 10px",
-                    borderRadius: "8px",
-                    border: rescheduleMode === "propose" ? "2px solid #0e3820" : "1px solid #cbd5e1",
-                    background: rescheduleMode === "propose" ? "#f0fdf4" : "#fff",
-                    color: "#0f172a",
-                    fontSize: "12.5px",
-                    fontWeight: 600,
-                    cursor: "pointer",
-                    textAlign: "left",
-                  }}
-                >
-                  Propose &amp; Ask Customer
-                  <div style={{ fontSize: "11px", fontWeight: 400, color: "#475569", marginTop: "2px" }}>
-                    Customer chooses Accept or 100% Refund
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRescheduleMode("direct")}
-                  style={{
-                    padding: "9px 10px",
-                    borderRadius: "8px",
-                    border: rescheduleMode === "direct" ? "2px solid #0e3820" : "1px solid #cbd5e1",
-                    background: rescheduleMode === "direct" ? "#f0fdf4" : "#fff",
-                    color: "#0f172a",
-                    fontSize: "12.5px",
-                    fontWeight: 600,
-                    cursor: "pointer",
-                    textAlign: "left",
-                  }}
-                >
-                  Direct Reschedule
-                  <div style={{ fontSize: "11px", fontWeight: 400, color: "#475569", marginTop: "2px" }}>
-                    Move {rescheduleBooking.travellers} seat(s) immediately
-                  </div>
-                </button>
-              </div>
-            </div>
-
             {/* Capacity change preview */}
             <div
               style={{
-                background: rescheduleMode === "propose" ? "#eff6ff" : "#eef7ed",
-                border: rescheduleMode === "propose" ? "1px solid #bfdbfe" : "1px solid #b9deb4",
+                background: "#eef7ed",
+                border: "1px solid #b9deb4",
                 borderRadius: "8px",
                 padding: "12px 14px",
                 fontSize: "12.5px",
-                color: rescheduleMode === "propose" ? "#1e3a8a" : "#164e23",
+                color: "#164e23",
               }}
             >
               <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: 600 }}>
                 <CheckCircle size={15} />
-                <span>
-                  {rescheduleMode === "propose"
-                    ? "Awaiting Customer Response (Seats Held Until Accepted)"
-                    : "Automatic Capacity & Website Sync"}
-                </span>
+                <span>Automatic Capacity &amp; Website Sync</span>
               </div>
               <p style={{ margin: "4px 0 0", fontSize: "11.5px" }}>
-                {rescheduleMode === "propose"
-                  ? "Customer will receive an email/WhatsApp & see Accept New Date or Request 100% Refund in My Trips. Seats will move only after customer confirmation."
-                  : `Submitting will automatically release ${rescheduleBooking.travellers} seat(s) from the current departure and reserve ${rescheduleBooking.travellers} seat(s) in the new departure.`}
+                Submitting will automatically release {rescheduleBooking.travellers} seat(s) from the current departure and reserve {rescheduleBooking.travellers} seat(s) in the new departure.
               </p>
             </div>
 
@@ -2506,62 +2593,314 @@ export const Bookings: React.FC = () => {
 
           <div>
             <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
-              Pickup Location
+              Number of Travellers *
             </label>
-            <input
-              type="text"
-              placeholder="e.g. Majestic, Bengaluru – 10:00 PM"
-              value={manualPickup}
-              onChange={(e) => setManualPickup(e.target.value)}
-              className="admin-search-input"
-              style={{ background: "#ffffff" }}
-            />
-          </div>
-
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
-            <div>
-              <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
-                Payment Method
-              </label>
-              <select
-                value={manualPaymentMethod}
-                onChange={(e) => setManualPaymentMethod(e.target.value as any)}
-                className="bookings-filter-select"
-                style={{ width: "100%" }}
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "10px" }}>
+              <button
+                type="button"
+                onClick={() => setManualTravellersCount((c) => Math.max(1, c - 1))}
+                className="admin-btn admin-btn-secondary"
+                style={{ padding: "6px 12px" }}
               >
-                <option value="UPI">UPI</option>
-                <option value="Bank Transfer">Bank Transfer</option>
-                <option value="Cash">Cash</option>
-              </select>
+                −
+              </button>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={30}
+                value={manualTravellersCount}
+                onWheel={(e) => e.currentTarget.blur()}
+                onChange={(e) => setManualTravellersCount(Math.max(1, Math.min(30, Number(e.target.value) || 1)))}
+                className="admin-search-input"
+                style={{
+                  width: "84px",
+                  padding: "8px 10px",
+                  textAlign: "center",
+                  background: "#ffffff",
+                  color: "#0f172a",
+                  fontWeight: 700,
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setManualTravellersCount((c) => Math.min(30, c + 1))}
+                className="admin-btn admin-btn-secondary"
+                style={{ padding: "6px 12px" }}
+              >
+                +
+              </button>
+              <span style={{ fontSize: "12px", color: "#64748b" }}>
+                {manualTravellersCount === 1 ? "Solo traveller" : `Group of ${manualTravellersCount} members`}
+              </span>
             </div>
 
-            <div>
-              <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
-                Payment Reference
-              </label>
+            <div style={{ display: "flex", flexDirection: "column", gap: "10px", maxHeight: "260px", overflowY: "auto", paddingRight: "2px" }}>
+              {manualTravellerDetails.slice(0, manualTravellersCount).map((trav, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    background: "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                    borderRadius: "10px",
+                    padding: "10px 12px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "8px",
+                  }}
+                >
+                  <div style={{ fontSize: "12px", fontWeight: 700, color: "#0e3820" }}>
+                    Traveller {idx + 1} {idx === 0 ? "(Primary Contact)" : ""}
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                    <input
+                      type="text"
+                      placeholder={idx === 0 ? manualCustomerName || "Full Name *" : "Full Name *"}
+                      value={idx === 0 && !trav.name ? manualCustomerName : trav.name}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setManualTravellerDetails((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, name: val } : item))
+                        );
+                      }}
+                      className="admin-search-input"
+                      style={{ background: "#ffffff" }}
+                    />
+                    <input
+                      type="text"
+                      placeholder={idx === 0 ? manualCustomerPhone || "Phone (Optional)" : "Phone (Optional)"}
+                      value={idx === 0 && !trav.phone ? manualCustomerPhone : trav.phone}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setManualTravellerDetails((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, phone: val } : item))
+                        );
+                      }}
+                      className="admin-search-input"
+                      style={{ background: "#ffffff" }}
+                    />
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                    <select
+                      value={trav.gender}
+                      onChange={(e) => {
+                        const val = e.target.value as "Male" | "Female" | "Other";
+                        setManualTravellerDetails((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, gender: val } : item))
+                        );
+                      }}
+                      className="bookings-filter-select"
+                      style={{ width: "100%" }}
+                    >
+                      <option value="Male">Male</option>
+                      <option value="Female">Female</option>
+                      <option value="Other">Other</option>
+                    </select>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={100}
+                      placeholder="Age *"
+                      value={trav.age}
+                      onWheel={(e) => e.currentTarget.blur()}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setManualTravellerDetails((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, age: val } : item))
+                        );
+                      }}
+                      className="admin-search-input"
+                      style={{ background: "#ffffff" }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
+              Pickup Location
+            </label>
+            {manualPickupOptions.length > 0 ? (
+              <select
+                value={manualPickupId}
+                onChange={(e) => {
+                  const chosen = manualPickupOptions.find((p) => p._id === e.target.value);
+                  setManualPickupId(e.target.value);
+                  if (chosen) {
+                    const t = chosen.effectivePickupTime || chosen.pickupTime || "";
+                    setManualPickup(t ? `${chosen.name} (${t})` : chosen.name);
+                  }
+                }}
+                className="admin-search-input"
+                style={{ background: "#ffffff", cursor: "pointer" }}
+              >
+                {manualPickupOptions.map((p) => {
+                  const t = p.effectivePickupTime || p.pickupTime || "";
+                  return (
+                    <option key={p._id} value={p._id}>
+                      {t ? `${p.name} — ${t}` : p.name}
+                    </option>
+                  );
+                })}
+              </select>
+            ) : (
               <input
                 type="text"
-                placeholder="e.g. UPI Ref # or Cash"
-                value={manualPaymentRef}
-                onChange={(e) => setManualPaymentRef(e.target.value)}
+                placeholder="e.g. Majestic, Bengaluru – 10:00 PM"
+                value={manualPickup}
+                onChange={(e) => setManualPickup(e.target.value)}
                 className="admin-search-input"
                 style={{ background: "#ffffff" }}
               />
+            )}
+          </div>
+
+          <div>
+            <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>
+              Payment Plan (No Date Restriction for Admin)
+            </label>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginBottom: "10px" }}>
+              <button
+                type="button"
+                onClick={() => setManualPaymentOption("full")}
+                style={{
+                  padding: "8px 10px",
+                  borderRadius: "8px",
+                  border: manualPaymentOption === "full" ? "2px solid #0e3820" : "1px solid #cbd5e1",
+                  background: manualPaymentOption === "full" ? "#f0fdf4" : "#fff",
+                  fontSize: "12.5px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                  textAlign: "left",
+                }}
+              >
+                Full Payment (100%)
+                <div style={{ fontSize: "11px", fontWeight: 400, color: "#475569", marginTop: "2px" }}>
+                  Full trip amount
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setManualPaymentOption("partial")}
+                style={{
+                  padding: "8px 10px",
+                  borderRadius: "8px",
+                  border: manualPaymentOption === "partial" ? "2px solid #0e3820" : "1px solid #cbd5e1",
+                  background: manualPaymentOption === "partial" ? "#fffbeb" : "#fff",
+                  fontSize: "12.5px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                  textAlign: "left",
+                }}
+              >
+                Partial Payment
+                <div style={{ fontSize: "11px", fontWeight: 400, color: "#475569", marginTop: "2px" }}>
+                  50% default or custom advance
+                </div>
+              </button>
+            </div>
+            {manualPaymentOption === "partial" && (
+              <div style={{ marginBottom: "10px" }}>
+                <label style={{ display: "block", fontSize: "12px", fontWeight: 600, marginBottom: "4px", color: "#334155" }}>
+                  Advance Amount (₹) — leave blank for 50%
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  placeholder="e.g. 2250 (optional, defaults to 50%)"
+                  value={manualPartialAmount}
+                  onChange={(e) => setManualPartialAmount(e.target.value)}
+                  className="admin-search-input"
+                  style={{ background: "#ffffff" }}
+                />
+              </div>
+            )}
+          </div>
+
+          <div>
+            <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>
+              Payment Collection Mode
+            </label>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginBottom: "10px" }}>
+              <button
+                type="button"
+                onClick={() => setManualConfirmed(false)}
+                style={{
+                  padding: "8px 10px",
+                  borderRadius: "8px",
+                  border: !manualConfirmed ? "2px solid #0e3820" : "1px solid #cbd5e1",
+                  background: !manualConfirmed ? "#f0fdf4" : "#fff",
+                  fontSize: "12.5px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                  textAlign: "left",
+                }}
+              >
+                Send Payment Link / QR
+                <div style={{ fontSize: "11px", fontWeight: 400, color: "#475569", marginTop: "2px" }}>
+                  No reference needed now
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setManualConfirmed(true)}
+                style={{
+                  padding: "8px 10px",
+                  borderRadius: "8px",
+                  border: manualConfirmed ? "2px solid #0e3820" : "1px solid #cbd5e1",
+                  background: manualConfirmed ? "#f0fdf4" : "#fff",
+                  fontSize: "12.5px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                  textAlign: "left",
+                }}
+              >
+                Already Paid Offline
+                <div style={{ fontSize: "11px", fontWeight: 400, color: "#475569", marginTop: "2px" }}>
+                  Mark Paid &amp; Confirmed now
+                </div>
+              </button>
             </div>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-            <input
-              type="checkbox"
-              id="confirm-payment-chk"
-              checked={manualConfirmed}
-              onChange={(e) => setManualConfirmed(e.target.checked)}
-              style={{ width: "16px", height: "16px", cursor: "pointer" }}
-            />
-            <label htmlFor="confirm-payment-chk" style={{ fontSize: "13px", cursor: "pointer" }}>
-              Mark as Paid & Confirmed immediately
-            </label>
-          </div>
+          {manualConfirmed && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+              <div>
+                <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
+                  Payment Method
+                </label>
+                <select
+                  value={manualPaymentMethod}
+                  onChange={(e) => setManualPaymentMethod(e.target.value as any)}
+                  className="bookings-filter-select"
+                  style={{ width: "100%" }}
+                >
+                  <option value="UPI">UPI</option>
+                  <option value="Bank Transfer">Bank Transfer</option>
+                  <option value="Cash">Cash</option>
+                </select>
+              </div>
+
+              {manualPaymentMethod !== "Cash" && (
+                <div>
+                  <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
+                    Payment Reference *
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. UPI Ref # / UTR"
+                    value={manualPaymentRef}
+                    onChange={(e) => setManualPaymentRef(e.target.value)}
+                    className="admin-search-input"
+                    style={{ background: "#ffffff" }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
 
           <div style={{ marginTop: "16px" }}>
             <button
@@ -2575,6 +2914,26 @@ export const Bookings: React.FC = () => {
           </div>
         </form>
       </Drawer>
+
+      {/* ======================================================================
+          MODAL: PAYMENT COLLECTION (PAYMENT LINK / DYNAMIC QR)
+          ====================================================================== */}
+      <Modal
+        isOpen={Boolean(paymentCollectionBookingId)}
+        onClose={() => setPaymentCollectionBookingId(null)}
+        title="Payment Collection — Link & Dynamic QR"
+        subtitle="Generate ICICI Payment Link or Dynamic UPI QR using server-calculated booking balances"
+      >
+        {paymentCollectionBookingId && (
+          <PaymentCollectionPanel
+            bookingId={paymentCollectionBookingId}
+            onUpdated={() => {
+              fetchOverview();
+              fetchBookingsList();
+            }}
+          />
+        )}
+      </Modal>
 
       {/* ======================================================================
           MODAL: CONFIGURE DEPARTURE WHATSAPP LINK & SEND
@@ -2671,41 +3030,59 @@ export const Bookings: React.FC = () => {
         maxWidth="640px"
       >
         <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-          {/* Trip Header Banner */}
+          {/* Redesigned Forest-Green Trip Header Banner */}
           <div
             style={{
               display: "flex",
               alignItems: "center",
+              justifyContent: "space-between",
               gap: "12px",
-              background: "#f0fdf4",
-              border: "1px solid #bbf7d0",
-              borderRadius: "10px",
-              padding: "10px 14px",
+              background: "linear-gradient(135deg, #092312 0%, #144526 100%)",
+              borderRadius: "14px",
+              padding: "14px 16px",
+              color: "#ffffff",
             }}
           >
-            <div
+            <div style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: 0 }}>
+              <div
+                style={{
+                  width: "38px",
+                  height: "38px",
+                  borderRadius: "10px",
+                  background: "rgba(168, 224, 99, 0.16)",
+                  border: "1px solid rgba(168, 224, 99, 0.35)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  color: "#a8e063",
+                  flexShrink: 0,
+                }}
+              >
+                <MessageCircle size={19} />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: "14.5px", fontWeight: 800, color: "#ffffff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                  {selectedTrip?.title}
+                </div>
+                <div style={{ fontSize: "12px", color: "#a8e063", marginTop: "1px" }}>
+                  {selectedTrip?.location} • {selectedTrip?.duration}
+                </div>
+              </div>
+            </div>
+            <span
               style={{
-                width: "36px",
-                height: "36px",
-                borderRadius: "8px",
-                background: "#25D366",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                color: "#ffffff",
+                padding: "4px 10px",
+                borderRadius: "999px",
+                fontSize: "11px",
+                fontWeight: 700,
+                background: broadcastLink.trim() ? "rgba(168, 224, 99, 0.2)" : "rgba(255, 255, 255, 0.12)",
+                color: broadcastLink.trim() ? "#a8e063" : "#e2e8f0",
+                border: broadcastLink.trim() ? "1px solid rgba(168, 224, 99, 0.4)" : "1px solid rgba(255, 255, 255, 0.2)",
                 flexShrink: 0,
               }}
             >
-              <MessageCircle size={20} />
-            </div>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: "14px", fontWeight: 700, color: "#14532d" }}>
-                {selectedTrip?.title}
-              </div>
-              <div style={{ fontSize: "12px", color: "#166534" }}>
-                {selectedTrip?.location} • {selectedTrip?.duration}
-              </div>
-            </div>
+              {broadcastLink.trim() ? "Link Ready" : "Needs Link"}
+            </span>
           </div>
 
           {/* 1. SELECT DEPARTURE DATE */}
@@ -2715,14 +3092,14 @@ export const Bookings: React.FC = () => {
                 display: "flex",
                 alignItems: "center",
                 gap: "6px",
-                fontSize: "12.5px",
+                fontSize: "12px",
                 fontWeight: 700,
-                color: "#1e293b",
+                color: "#334155",
                 marginBottom: "6px",
               }}
             >
               <Calendar size={14} color="#166534" />
-              <span>Select Departure Date *</span>
+              <span>Departure Date &amp; Slot *</span>
             </label>
             <select
               value={broadcastSlotId}
@@ -2731,11 +3108,11 @@ export const Bookings: React.FC = () => {
                 width: "100%",
                 padding: "10px 12px",
                 border: "1.5px solid #cbd5e1",
-                borderRadius: "8px",
-                fontSize: "13.5px",
+                borderRadius: "10px",
+                fontSize: "13px",
                 fontWeight: 600,
                 color: "#0f172a",
-                background: "#ffffff",
+                background: "#f8fafc",
                 boxSizing: "border-box",
                 cursor: "pointer",
               }}
@@ -2744,7 +3121,7 @@ export const Bookings: React.FC = () => {
                 selectedTrip.departures.map((d) => (
                   <option key={d._id} value={d._id}>
                     {d.formattedDate} — ({d.bookedSlots} / {d.totalSlots} seats booked)
-                    {d.whatsappGroupLink ? " • WhatsApp Link Set" : " • Needs WhatsApp Link"}
+                    {d.whatsappGroupLink ? " • Link Ready" : " • Needs Link"}
                   </option>
                 ))
               ) : (
@@ -2754,40 +3131,20 @@ export const Bookings: React.FC = () => {
           </div>
 
           {/* 2. WHATSAPP GROUP INVITE LINK */}
-          <div>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
-              <label
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  fontSize: "12.5px",
-                  fontWeight: 700,
-                  color: "#1e293b",
-                }}
-              >
-                <Share2 size={14} color="#25D366" />
-                <span>Departure WhatsApp Group Invite Link *</span>
-              </label>
-              {broadcastLink.trim() && (
-                <button
-                  type="button"
-                  onClick={handleSaveBroadcastLink}
-                  disabled={savingBroadcastLink}
-                  style={{
-                    fontSize: "11.5px",
-                    fontWeight: 600,
-                    color: "#15803d",
-                    background: "none",
-                    border: "none",
-                    cursor: "pointer",
-                    textDecoration: "underline",
-                  }}
-                >
-                  {savingBroadcastLink ? "Saving..." : "Save Link to Departure"}
-                </button>
-              )}
-            </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "6px",
+                fontSize: "12px",
+                fontWeight: 700,
+                color: "#334155",
+              }}
+            >
+              <Share2 size={14} color="#15803d" />
+              <span>WhatsApp Group Invite Link *</span>
+            </label>
             <div style={{ display: "flex", gap: "8px" }}>
               <input
                 type="url"
@@ -2798,15 +3155,48 @@ export const Bookings: React.FC = () => {
                   flex: 1,
                   padding: "9px 12px",
                   border: "1.5px solid #cbd5e1",
-                  borderRadius: "8px",
+                  borderRadius: "10px",
                   fontSize: "13px",
                   color: "#0f172a",
+                  background: "#ffffff",
                   boxSizing: "border-box",
                 }}
               />
+              <button
+                type="button"
+                onClick={handleSaveBroadcastLink}
+                disabled={savingBroadcastLink || !broadcastLink.trim()}
+                style={{
+                  padding: "9px 14px",
+                  borderRadius: "10px",
+                  border: "1.5px solid #cbd5e1",
+                  background: "#ffffff",
+                  color: "#0f172a",
+                  fontSize: "12.5px",
+                  fontWeight: 700,
+                  cursor: savingBroadcastLink || !broadcastLink.trim() ? "not-allowed" : "pointer",
+                  opacity: savingBroadcastLink || !broadcastLink.trim() ? 0.55 : 1,
+                }}
+              >
+                {savingBroadcastLink ? "Saving..." : "Save"}
+              </button>
             </div>
-            <div style={{ fontSize: "11px", color: "#64748b", marginTop: "4px" }}>
-              This link is sent to customers and automatically synced with the Captain Portal for this departure date.
+            <div
+              style={{
+                padding: "9px 12px",
+                borderRadius: "10px",
+                background: "#f0fdf4",
+                border: "1px solid #bbf7d0",
+                color: "#166534",
+                fontSize: "12px",
+                fontWeight: 600,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
+            >
+              <span>Auto-notifies assigned captain via Meta template</span>
+              <span style={{ fontWeight: 800 }}>✓</span>
             </div>
           </div>
 
@@ -3075,7 +3465,7 @@ export const Bookings: React.FC = () => {
                   }}
                 >
                   <Send size={14} />
-                  <span>{metaBroadcasting ? "Sending via Meta..." : "One-Click Send to All (Meta API)"}</span>
+                  <span>{metaBroadcasting ? "Sending via Meta..." : "Send via Meta Cloud API"}</span>
                 </button>
               )}
 

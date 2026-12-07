@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import axios from "axios";
 import { sendEmailVerification } from "firebase/auth";
 import { auth } from "../firebase";
 import { API_BASE_URL } from "../api";
+import { usePolicyModal } from "../context/PolicyModalContext";
 import {
   User,
   Calendar,
@@ -23,12 +25,20 @@ import {
   UserCheck,
   Bell,
   Percent,
+  ShieldCheck,
   X,
   CheckCircle2,
+  Users,
+  FileText,
+  Download,
+  XCircle,
+  Clock,
+  ExternalLink,
 } from "lucide-react";
 import bottomDrawingImg from "../assets/dashboard-bottom-drawing.jpg";
 import { AVATAR_PRESETS } from "../assets/avatarPresets";
 import { CustomerBookingActionsModal } from "../components/CustomerBookingActionsModal";
+import { MagneticButton, ScrollReveal, TiltCard } from "../components/LuxuryMotion";
 import "./CustomerDashboard.css";
 
 type CustomerProfile = {
@@ -39,6 +49,7 @@ type CustomerProfile = {
   isEmailVerified?: boolean;
   authProvider?: string;
   photoUrl?: string;
+  isNewCustomer?: boolean;
 };
 
 type CustomerBooking = {
@@ -53,11 +64,76 @@ type CustomerBooking = {
   date?: string;
   travellers?: number;
   total?: number;
+  paidAmount?: number;
+  outstandingAmount?: number | null;
+  bookingPaymentState?: string;
   status?: string;
+  bookingState?: string;
   paymentStatus?: string;
+  refundState?: string;
+  refundAmount?: number;
   pickupLocation?: string;
   createdAt?: string;
 };
+
+function formatCustomerTripDate(raw?: string): string {
+  if (!raw) return "Date TBA";
+  const trimmed = String(raw).trim();
+  if (!trimmed) return "Date TBA";
+  // Strip raw JS Date string timezone noise or parse ISO/Date
+  const parsed = new Date(trimmed);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toLocaleDateString("en-IN", {
+      timeZone: "Asia/Kolkata",
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+  }
+  return trimmed.replace(/\s+\d{2}:\d{2}:\d{2}\s+GMT[+-]\d{4}.*$/i, "");
+}
+
+function formatRefundStatusLabel(refundState?: string): string {
+  switch (refundState) {
+    case "Pending Admin Approval":
+      return "Refund Awaiting Admin Approval";
+    case "Approved — Pending Initiation":
+    case "Initiation In Progress":
+      return "Refund Approved — Awaiting Initiation";
+    case "Initiated":
+      return "Refund Initiated";
+    case "Processing":
+      return "Refund Processing";
+    case "Completed":
+      return "Refund Completed";
+    case "Failed — Requires Action":
+    case "Failed / Requires Action":
+    case "Reconciliation Required":
+      return "Refund Requires Assistance";
+    default:
+      return refundState ? `Refund ${refundState}` : "";
+  }
+}
+
+function classifyBookingTab(b: CustomerBooking): "upcoming" | "cancelled" | "completed" {
+  const isCancelled =
+    String(b.status || "").toLowerCase() === "cancelled" ||
+    String(b.bookingState || "").toLowerCase() === "cancelled";
+  if (isCancelled) return "cancelled";
+
+  if (b.date) {
+    const parsed = new Date(b.date);
+    if (!Number.isNaN(parsed.getTime())) {
+      const endOfTripDay = new Date(parsed);
+      endOfTripDay.setHours(23, 59, 59, 999);
+      if (endOfTripDay.getTime() < Date.now() && String(b.status || "").toLowerCase() === "confirmed") {
+        return "completed";
+      }
+    }
+  }
+  return "upcoming";
+}
 
 export default function CustomerDashboard() {
   // Profile State
@@ -108,7 +184,14 @@ export default function CustomerDashboard() {
 
   // Bookings State
   const [bookings, setBookings] = useState<CustomerBooking[]>([]);
+  const [bookingFilterTab, setBookingFilterTab] = useState<"all" | "upcoming" | "cancelled" | "completed">("all");
   const [customerInvoices, setCustomerInvoices] = useState<any[]>([]);
+  const [invoicePreview, setInvoicePreview] = useState<{
+    invoiceNumber: string;
+    blobUrl?: string;
+    htmlContent?: string;
+  } | null>(null);
+  const [invoiceBusyKey, setInvoiceBusyKey] = useState<string>("");
   const [bookingRequests, setBookingRequests] = useState<any[]>([]);
   const [activeActionModal, setActiveActionModal] = useState<{
     mode: "cancel" | "reschedule" | "decision";
@@ -117,6 +200,7 @@ export default function CustomerDashboard() {
   } | null>(null);
   const [bookingsLoading, setBookingsLoading] = useState(true);
   const [bookingsError, setBookingsError] = useState("");
+  const { openPolicyModal } = usePolicyModal();
 
   const getCustomerToken = () => localStorage.getItem("customerToken");
 
@@ -140,7 +224,11 @@ export default function CustomerDashboard() {
           const cust = data.customer;
           const storedAvatar = localStorage.getItem("customerAvatar") || "";
           const activePhoto = cust.photoUrl || storedAvatar || "";
-          setProfile({ ...cust, photoUrl: activePhoto });
+          setProfile((prev) => ({
+            ...cust,
+            photoUrl: activePhoto,
+            isNewCustomer: prev?.isNewCustomer || cust.isNewCustomer,
+          }));
           setProfileName(cust.name || "");
           setProfileEmail(cust.email || "");
           setProfilePhone(cust.phone || "");
@@ -156,6 +244,37 @@ export default function CustomerDashboard() {
       cancelled = true;
     };
   }, []);
+
+  const [payingBalanceId, setPayingBalanceId] = useState<string>("");
+
+  const handlePayBalance = async (booking: any) => {
+    const token = localStorage.getItem("customerToken");
+    if (!token) {
+      alert("Please sign in to complete your payment.");
+      return;
+    }
+    setPayingBalanceId(booking._id);
+    try {
+      const linkRes = await axios.post(
+        `${API_BASE_URL}/api/customer/bookings/${booking._id}/request-payment-link`,
+        {
+          requestType: "PaymentLink",
+          previewMode: !import.meta.env.PROD,
+        },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      const paymentUrl = linkRes.data?.paymentRequest?.paymentUrl;
+      if (linkRes.data?.success && paymentUrl) {
+        window.location.href = paymentUrl;
+        return;
+      }
+      throw new Error(linkRes.data?.message || "Could not generate payment link");
+    } catch (err: any) {
+      alert(err?.response?.data?.message || err?.message || "Could not generate payment link.");
+    } finally {
+      setPayingBalanceId("");
+    }
+  };
 
   const fetchBookingsAndRequests = async () => {
     const token = getCustomerToken();
@@ -332,6 +451,25 @@ export default function CustomerDashboard() {
       ? profile.email.split("@")[0]
       : "Shaileshkatharki";
 
+  // New vs Returning Traveller Greeting ("Welcome," for new users, "Welcome back," for returning users)
+  const isNewUserGreeting = (() => {
+    if (profile?.isNewCustomer) return true;
+    try {
+      if (sessionStorage.getItem("traviska:isNewUserSession") === "true") return true;
+    } catch {}
+    const fbMeta = auth.currentUser?.metadata;
+    if (fbMeta?.creationTime && fbMeta?.lastSignInTime) {
+      const createdMs = new Date(fbMeta.creationTime).getTime();
+      const lastSignInMs = new Date(fbMeta.lastSignInTime).getTime();
+      if (!Number.isNaN(createdMs) && !Number.isNaN(lastSignInMs)) {
+        if (Math.abs(lastSignInMs - createdMs) < 15000 && bookings.length === 0) {
+          return true;
+        }
+      }
+    }
+    return false;
+  })();
+
   return (
     <div className="customer-dashboard-page">
       {/* ===========================
@@ -358,14 +496,14 @@ export default function CustomerDashboard() {
 
         <div className="dash-hero-container">
           {/* Header Tag */}
-          <div className="dash-hero-tag">
+          <div className="dash-hero-tag lx-hero-stagger-1">
             <span className="dash-hero-tag-bar"></span>
             <span>TRAVELLER DASHBOARD</span>
           </div>
 
           {/* Heading */}
-          <h1 className="dash-hero-title">
-            Welcome back,
+          <h1 className="dash-hero-title lx-hero-stagger-2">
+            {isNewUserGreeting ? "Welcome," : "Welcome back,"}
             <br />
             <span className="dash-hero-name">
               {displayName}!
@@ -386,21 +524,25 @@ export default function CustomerDashboard() {
           </h1>
 
           {/* Subtitle */}
-          <p className="dash-hero-subtitle">
-            Manage your travels, bookings and profile – all in one place.
+          <p className="dash-hero-subtitle lx-hero-stagger-3">
+            Manage your travels, bookings and profile in one place.
           </p>
 
           {/* CTAs */}
-          <div className="dash-hero-actions">
-            <Link to="/trips" className="dash-btn-explore">
-              <Compass size={18} />
-              <span>Explore Trips</span>
-              <ArrowRight size={16} />
-            </Link>
-            <a href="#my-bookings" className="dash-btn-bookings">
-              <Calendar size={16} />
-              <span>My Bookings</span>
-            </a>
+          <div className="dash-hero-actions lx-hero-stagger-4">
+            <MagneticButton>
+              <Link to="/trips" className="dash-btn-explore">
+                <Compass size={18} />
+                <span>Explore Trips</span>
+                <ArrowRight size={16} />
+              </Link>
+            </MagneticButton>
+            <MagneticButton>
+              <a href="#my-bookings" className="dash-btn-bookings">
+                <Calendar size={16} />
+                <span>My Bookings</span>
+              </a>
+            </MagneticButton>
           </div>
         </div>
 
@@ -409,12 +551,12 @@ export default function CustomerDashboard() {
           <svg viewBox="0 0 1440 70" fill="none" preserveAspectRatio="none">
             <path
               d="M0 70 L0 25 Q 360 65 720 30 T 1440 35 L 1440 70 Z"
-              fill="#f5f9f6"
-              opacity="0.6"
+              fill="#faf7f0"
+              opacity="0.55"
             />
             <path
               d="M0 70 L0 38 Q 420 75 880 25 T 1440 48 L 1440 70 Z"
-              fill="#fbfdfb"
+              fill="#faf7f0"
             />
           </svg>
         </div>
@@ -459,48 +601,81 @@ export default function CustomerDashboard() {
         <div className="dash-grid">
           {/* =========================================================
               CARD 1: USER BADGE (LEFT)
-              Deep forest green with topography, pine trees, & avatar
+              Deep forest green with topography, pass header, avatar & nested 16px ledger
              ========================================================= */}
-          <div className="dash-card-user">
-            {/* Avatar Container */}
-            <div className="dash-avatar-container">
-              {profile?.photoUrl ? (
-                <img
-                  src={profile.photoUrl}
-                  alt={displayName}
-                  className="dash-avatar-img"
-                />
-              ) : (
-                <div className="dash-avatar-fallback">
-                  <User size={34} color="#d4f8a6" />
+          <TiltCard className="dash-card-user" maxTiltDeg={3.5}>
+            <div className="dash-user-top-tag">
+              <span className="dash-pass-code">PASS &bull; TVK</span>
+              <span className="dash-status-dot-pill">
+                <span className="dash-status-dot" />
+                <span>Active</span>
+              </span>
+            </div>
+
+            <div className="dash-user-center">
+              {/* Avatar Container */}
+              <div className="dash-avatar-container">
+                {profile?.photoUrl ? (
+                  <img
+                    src={profile.photoUrl}
+                    alt={displayName}
+                    className="dash-avatar-img"
+                  />
+                ) : (
+                  <div className="dash-avatar-fallback">
+                    <User size={34} color="#d4f8a6" />
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className="dash-avatar-edit-btn"
+                  onClick={handleOpenEditProfile}
+                  title="Change avatar & edit profile"
+                  aria-label="Change avatar & edit profile"
+                >
+                  <Pencil size={13} />
+                </button>
+              </div>
+
+              {/* Name */}
+              <h3 className="dash-user-name">{displayName}</h3>
+
+              {/* Role Badge */}
+              <div className="dash-role-pill">
+                <Compass size={13} color="#bbf2a3" />
+                <span>Traveller</span>
+              </div>
+            </div>
+
+            {/* Nested 16px Inner Ledger Box */}
+            <div className="dash-user-ledger">
+              <div className="dash-user-ledger-cell">
+                <div className="dash-ledger-val">
+                  {String(bookings.length).padStart(2, "0")}
                 </div>
-              )}
-              <button
-                type="button"
-                className="dash-avatar-edit-btn"
-                onClick={handleOpenEditProfile}
-                title="Change avatar & edit profile"
-                aria-label="Change avatar & edit profile"
-              >
-                <Pencil size={13} />
-              </button>
+                <div className="dash-ledger-lbl">Expeditions</div>
+              </div>
+              <div className="dash-user-ledger-cell">
+                <div className="dash-ledger-val">
+                  {(() => {
+                    const createdTime = auth.currentUser?.metadata?.creationTime;
+                    if (createdTime) {
+                      const yr = new Date(createdTime).getFullYear();
+                      if (!Number.isNaN(yr)) return yr;
+                    }
+                    return new Date().getFullYear();
+                  })()}
+                </div>
+                <div className="dash-ledger-lbl">Member</div>
+              </div>
             </div>
-
-            {/* Name */}
-            <h3 className="dash-user-name">{displayName}</h3>
-
-            {/* Role Badge */}
-            <div className="dash-role-pill">
-              <Compass size={13} color="#bbf2a3" />
-              <span>Traveller</span>
-            </div>
-          </div>
+          </TiltCard>
 
           {/* =========================================================
               CARD 2: MY PROFILE (CENTER)
-              Contact info, verified email badge, and link phone
+              Contact info, verified email badge, and link phone in 16px nested wells
              ========================================================= */}
-          <div className="dash-card-profile">
+          <TiltCard className="dash-card-profile" maxTiltDeg={2.5}>
             <div className="dash-card-header">
               <div className="dash-card-header-left">
                 <div className="dash-card-header-icon">
@@ -535,6 +710,7 @@ export default function CustomerDashboard() {
                     <div className="dash-row-value">{displayName}</div>
                   </div>
                 </div>
+                <span className="dash-primary-pill">Primary</span>
               </div>
 
               {/* Email Address */}
@@ -596,11 +772,11 @@ export default function CustomerDashboard() {
                 </button>
               </div>
             </div>
-          </div>
+          </TiltCard>
 
           {/* =========================================================
               CARD 3: MY EXPEDITIONS & BOOKINGS (RIGHT)
-              Detailed camping illustration & empty/populated bookings
+              Scrollable bookings list keeping card height aligned
              ========================================================= */}
           <div id="my-bookings" className="dash-card-bookings">
             <div className="dash-card-header">
@@ -611,7 +787,7 @@ export default function CustomerDashboard() {
                 <div>
                   <h3 className="dash-card-title">My Expeditions &amp; Bookings</h3>
                   <p className="dash-card-subtitle">
-                    Confirmed departures linked to your account
+                    Your trips, bookings and requests
                   </p>
                 </div>
               </div>
@@ -714,208 +890,377 @@ export default function CustomerDashboard() {
                 </Link>
               </div>
             ) : (
-              <div className="dash-bookings-list">
-                {bookings.map((b) => {
-                  const matchedInvoice = customerInvoices.find(
-                    (inv) =>
-                      (inv.bookingId && String(inv.bookingId) === String(b._id)) ||
-                      (b.bookingCode && inv.bookingCode === b.bookingCode)
-                  );
-                  const handleDownloadCustomerInvoice = async () => {
-                    if (!matchedInvoice) return;
-                    try {
-                      const token = getCustomerToken();
-                      const res = await axios.get(
-                        `${API_BASE_URL}/api/customer/invoices/${matchedInvoice._id}/pdf`,
-                        {
-                          headers: { Authorization: `Bearer ${token}` },
-                          responseType: "blob",
-                        }
-                      );
-                      const blob = new Blob([res.data], { type: "application/pdf" });
-                      const url = window.URL.createObjectURL(blob);
-                      const a = document.createElement("a");
-                      a.href = url;
-                      a.download = `${String(matchedInvoice.invoiceNumber).replace(/\//g, "-")}.pdf`;
-                      document.body.appendChild(a);
-                      a.click();
-                      a.remove();
-                      window.URL.revokeObjectURL(url);
-                    } catch {
-                      alert("Unable to download invoice right now.");
-                    }
-                  };
-                  const handleViewCustomerInvoice = async () => {
-                    if (!matchedInvoice) return;
-                    try {
-                      const token = getCustomerToken();
-                      const res = await axios.get(
-                        `${API_BASE_URL}/api/customer/invoices/${matchedInvoice._id}/html`,
-                        { headers: { Authorization: `Bearer ${token}` } }
-                      );
-                      const win = window.open("", "_blank");
-                      if (win) {
-                        win.document.open();
-                        win.document.write(res.data);
-                        win.document.close();
-                      }
-                    } catch {
-                      alert("Unable to preview invoice right now.");
-                    }
-                  };
+              (() => {
+                const counts = {
+                  all: bookings.length,
+                  upcoming: bookings.filter((x) => classifyBookingTab(x) === "upcoming").length,
+                  cancelled: bookings.filter((x) => classifyBookingTab(x) === "cancelled").length,
+                  completed: bookings.filter((x) => classifyBookingTab(x) === "completed").length,
+                };
+                const filteredBookings =
+                  bookingFilterTab === "all"
+                    ? bookings
+                    : bookings.filter((x) => classifyBookingTab(x) === bookingFilterTab);
 
-                  return (
-                  <div key={b._id} className="dash-booking-item">
-                    <div className="dash-booking-item-left">
-                      {b.trip?.image && (
-                        <img
-                          src={b.trip.image}
-                          alt={b.trip.title || "Trip"}
-                          className="dash-booking-thumb"
-                        />
-                      )}
-                      <div>
-                        <h5 className="dash-booking-trip-title">
-                          {b.trip?.title || "Upcoming Expedition"}
-                        </h5>
-                        <div className="dash-booking-meta">
-                          {b.bookingCode && (
-                            <>
-                              <span style={{ fontFamily: "monospace", fontWeight: 600 }}>{b.bookingCode}</span>
-                              <span>•</span>
-                            </>
-                          )}
-                          <span>{b.date || "Date TBA"}</span>
-                          <span>•</span>
-                          <span>{b.travellers || 1} Traveller(s)</span>
-                          {b.total !== undefined && (
-                            <>
-                              <span>•</span>
-                              <span>₹{Number(b.total).toLocaleString("en-IN")}</span>
-                            </>
-                          )}
-                          {b.paymentStatus && (
-                            <>
-                              <span>•</span>
-                              <span>{b.paymentStatus}</span>
-                            </>
-                          )}
-                        </div>
-                        {matchedInvoice && (
-                          <div style={{ display: "flex", gap: "8px", marginTop: "8px", flexWrap: "wrap", alignItems: "center" }}>
-                            <span style={{ fontSize: "11px", color: "#475569", fontWeight: 600 }}>
-                              {matchedInvoice.invoiceNumber}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={handleViewCustomerInvoice}
-                              style={{
-                                padding: "4px 10px",
-                                borderRadius: "6px",
-                                border: "1px solid #cbd5e1",
-                                background: "#ffffff",
-                                color: "#0e3820",
-                                fontSize: "11.5px",
-                                fontWeight: 600,
-                                cursor: "pointer",
-                              }}
-                            >
-                              View Invoice
-                            </button>
-                            <button
-                              type="button"
-                              onClick={handleDownloadCustomerInvoice}
-                              style={{
-                                padding: "4px 10px",
-                                borderRadius: "6px",
-                                border: "none",
-                                background: "#0e3820",
-                                color: "#ffffff",
-                                fontSize: "11.5px",
-                                fontWeight: 600,
-                                cursor: "pointer",
-                              }}
-                            >
-                              Download Invoice
-                            </button>
-                          </div>
-                        )}
-                        {(() => {
+                return (
+                  <>
+                    <div className="dash-filter-strip" role="tablist" aria-label="Filter bookings">
+                      {(
+                        [
+                          { id: "all", label: `All Trips (${counts.all})` },
+                          { id: "upcoming", label: `Upcoming (${counts.upcoming})` },
+                          { id: "cancelled", label: `Cancelled (${counts.cancelled})` },
+                          { id: "completed", label: `Completed (${counts.completed})` },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={bookingFilterTab === tab.id}
+                          className={`dash-filter-pill ${bookingFilterTab === tab.id ? "active" : ""}`}
+                          onClick={() => setBookingFilterTab(tab.id)}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {filteredBookings.length === 0 ? (
+                      <div className="dash-empty-bookings" style={{ padding: "24px 12px" }}>
+                        <h4 className="dash-empty-title">No {bookingFilterTab} trips</h4>
+                        <p className="dash-empty-desc">
+                          No bookings match this filter right now.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="dash-bookings-list">
+                        {filteredBookings.map((b) => {
+                          const matchedInvoice = customerInvoices.find(
+                            (inv) =>
+                              (inv.bookingId && String(inv.bookingId) === String(b._id)) ||
+                              (b.bookingCode && inv.bookingCode === b.bookingCode)
+                          );
+
+                          const fetchInvoiceBlobUrl = async (inline: boolean) => {
+                            if (!matchedInvoice) return null;
+                            const token = getCustomerToken();
+                            const res = await axios.get(
+                              `${API_BASE_URL}/api/customer/invoices/${matchedInvoice._id}/pdf`,
+                              {
+                                params: inline ? { disposition: "inline" } : undefined,
+                                headers: { Authorization: `Bearer ${token}` },
+                                responseType: "blob",
+                              }
+                            );
+                            const blob = new Blob([res.data], { type: "application/pdf" });
+                            if (!blob.size) throw new Error("Empty PDF");
+                            return window.URL.createObjectURL(blob);
+                          };
+
+                          const handleDownloadCustomerInvoice = async () => {
+                            if (!matchedInvoice) {
+                              alert("Invoice is not available for this booking yet.");
+                              return;
+                            }
+                            setInvoiceBusyKey(`dl:${b._id}`);
+                            try {
+                              const url = await fetchInvoiceBlobUrl(false);
+                              if (!url) return;
+                              const fileName = `${String(matchedInvoice.invoiceNumber || b.bookingCode || "invoice").replace(/\//g, "-")}.pdf`;
+                              const a = document.createElement("a");
+                              a.href = url;
+                              a.download = fileName;
+                              a.rel = "noopener";
+                              document.body.appendChild(a);
+                              a.click();
+                              a.remove();
+                              setTimeout(() => window.URL.revokeObjectURL(url), 60000);
+                            } catch {
+                              alert("Unable to download invoice right now. Please try again.");
+                            } finally {
+                              setInvoiceBusyKey("");
+                            }
+                          };
+
+                          const handleViewCustomerInvoice = async () => {
+                            if (!matchedInvoice) {
+                              alert("Invoice is not available for this booking yet.");
+                              return;
+                            }
+                            setInvoiceBusyKey(`view:${b._id}`);
+                            try {
+                              const url = await fetchInvoiceBlobUrl(true);
+                              if (url) {
+                                setInvoicePreview({
+                                  invoiceNumber: matchedInvoice.invoiceNumber || b.bookingCode || "Invoice",
+                                  blobUrl: url,
+                                });
+                                return;
+                              }
+                            } catch {
+                              // Fall back to official HTML invoice view if PDF binary generation is unavailable
+                            }
+
+                            try {
+                              const token = getCustomerToken();
+                              const htmlRes = await axios.get(
+                                `${API_BASE_URL}/api/customer/invoices/${matchedInvoice._id}/html`,
+                                {
+                                  headers: { Authorization: `Bearer ${token}` },
+                                  responseType: "text",
+                                }
+                              );
+                              if (typeof htmlRes.data === "string" && htmlRes.data.trim()) {
+                                setInvoicePreview({
+                                  invoiceNumber: matchedInvoice.invoiceNumber || b.bookingCode || "Invoice",
+                                  htmlContent: htmlRes.data,
+                                });
+                                return;
+                              }
+                            } catch {
+                              // Ignore and fall through to alert
+                            } finally {
+                              setInvoiceBusyKey("");
+                            }
+                            alert("Unable to load invoice preview right now.");
+                          };
+
                           const activeProposal = bookingRequests.find(
                             (r) =>
                               String(r.bookingId) === String(b._id) &&
                               r.requestType === "CompanyRescheduleProposal" &&
                               r.status === "Awaiting Customer Response"
                           );
-                          const isConfirmed = String(b.status || "").toLowerCase() === "confirmed";
+
+                          const isCancelled =
+                            String(b.status || "").toLowerCase() === "cancelled" ||
+                            String(b.bookingState || "").toLowerCase() === "cancelled";
+                          const isConfirmed =
+                            !isCancelled && String(b.status || "").toLowerCase() === "confirmed";
+                          const isCompleted = classifyBookingTab(b) === "completed";
+                          const showUpcomingActions = isConfirmed && !isCompleted;
+
+                          const refundAmountNum = Number(b.refundAmount || 0);
+                          const hasRefundNotice =
+                            isCancelled &&
+                            Boolean(b.refundState) &&
+                            b.refundState !== "Not Applicable" &&
+                            refundAmountNum > 0;
+                          const refundLabel = formatRefundStatusLabel(b.refundState);
+
+                          const amountDisplay = Number(b.paidAmount || b.total || 0);
+
                           return (
-                            <div style={{ marginTop: "10px", display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                            <div key={b._id} className="dash-booking-card">
+                              <div className="dash-booking-card-top">
+                                <div className="dash-booking-thumb-wrap">
+                                  {b.trip?.image ? (
+                                    <img
+                                      src={b.trip.image}
+                                      alt={b.trip.title || "Trip"}
+                                      className="dash-booking-card-thumb"
+                                    />
+                                  ) : (
+                                    <div className="dash-booking-thumb-fallback">
+                                      <Mountain size={26} color="#0e3820" />
+                                    </div>
+                                  )}
+                                </div>
+
+                                <div className="dash-booking-card-info">
+                                  <h5 className="dash-booking-card-title">
+                                    {b.trip?.title || "Traviska Expedition"}
+                                  </h5>
+                                  <div className="dash-booking-specs-row">
+                                    <div className="dash-booking-card-detail">
+                                      <Calendar size={13} />
+                                      <span>{formatCustomerTripDate(b.date)}</span>
+                                    </div>
+                                    <span className="dash-booking-spec-dot" aria-hidden="true">&bull;</span>
+                                    <div className="dash-booking-card-detail">
+                                      <Users size={13} />
+                                      <span>
+                                        {b.travellers || 1} {(b.travellers || 1) === 1 ? "Traveller" : "Travellers"}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <div className="dash-booking-card-id">
+                                    <span>Booking ID:</span>
+                                    <strong>{b.bookingCode || String(b._id).slice(-6).toUpperCase()}</strong>
+                                  </div>
+                                </div>
+
+                                <div className="dash-booking-card-right">
+                                  <span
+                                    className={`dash-status-badge ${
+                                      isCancelled
+                                        ? "cancelled"
+                                        : isConfirmed
+                                        ? "confirmed"
+                                        : "pending"
+                                    }`}
+                                  >
+                                    {isCancelled ? (
+                                      <>
+                                        <X size={11} />
+                                        <span>Cancelled</span>
+                                      </>
+                                    ) : isConfirmed ? (
+                                      <>
+                                        <Check size={11} />
+                                        <span>{b.bookingState && b.bookingState !== "Confirmed" ? b.bookingState : "Confirmed"}</span>
+                                      </>
+                                    ) : (
+                                      <span>{b.bookingState || b.status || "Pending"}</span>
+                                    )}
+                                  </span>
+
+                                  {!isCancelled ? (
+                                    <div className="dash-booking-amount-block">
+                                      <div className="dash-booking-amount-label">
+                                        {b.paymentStatus === "Paid" ? "Amount Paid" : "Total Amount"}
+                                      </div>
+                                      <div className="dash-booking-amount-value">
+                                        ₹{amountDisplay.toLocaleString("en-IN")}
+                                      </div>
+                                    </div>
+                                  ) : hasRefundNotice ? (
+                                    <div className="dash-booking-refund-box">
+                                      <div className="dash-booking-refund-status">
+                                        <Clock size={12} style={{ flexShrink: 0, marginTop: "2px" }} />
+                                        <span>{refundLabel}</span>
+                                      </div>
+                                      <div className="dash-booking-refund-amt">
+                                        Refund Amount: <strong>₹{refundAmountNum.toLocaleString("en-IN")}</strong>
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <div className="dash-booking-no-refund">
+                                      No Refund Applicable (₹0)
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+
                               {activeProposal && (
-                                <div style={{ width: "100%", background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: "8px", padding: "8px 10px", fontSize: "12px", color: "#1e3a8a", marginBottom: "4px" }}>
-                                  <strong>Action Required — Trip Rescheduled:</strong> Traviska proposed moving to <strong>{activeProposal.proposedDate}</strong>.{" "}
+                                <div className="dash-proposal-banner">
+                                  <span>
+                                    <strong>Action Required:</strong> Traviska proposed moving your departure to{" "}
+                                    <strong>{formatCustomerTripDate(activeProposal.proposedDate)}</strong>.
+                                  </span>
                                   <button
                                     type="button"
+                                    className="dash-proposal-btn"
                                     onClick={() => setActiveActionModal({ mode: "decision", booking: b, proposal: activeProposal })}
-                                    style={{ marginLeft: "6px", padding: "3px 9px", borderRadius: "6px", border: "none", background: "#1d4ed8", color: "#fff", fontWeight: 600, cursor: "pointer", fontSize: "11.5px" }}
                                   >
                                     Choose Accept / 100% Refund
                                   </button>
                                 </div>
                               )}
-                              {isConfirmed && (
-                                <>
+
+                              {(b.bookingPaymentState === "Partially Paid" || Number(b.outstandingAmount || 0) > 0) && !isCancelled && (
+                                <div className="dash-proposal-banner" style={{ background: "#fffbeb", borderColor: "#fde68a", color: "#92400e" }}>
+                                  <span>
+                                    <strong>Partially Paid:</strong> Paid ₹{Number(b.paidAmount || 0).toLocaleString("en-IN")} •{" "}
+                                    <strong>Balance Due: ₹{Number(b.outstandingAmount || Math.max(0, Number(b.total || 0) - Number(b.paidAmount || 0))).toLocaleString("en-IN")}</strong>{" "}
+                                    (Pay online now or to Captain before entering the bus)
+                                  </span>
                                   <button
                                     type="button"
-                                    onClick={() => setActiveActionModal({ mode: "reschedule", booking: b })}
-                                    style={{ padding: "4px 10px", borderRadius: "6px", border: "1px solid #0e3820", background: "#fff", color: "#0e3820", fontSize: "11.5px", fontWeight: 600, cursor: "pointer" }}
+                                    className="dash-proposal-btn"
+                                    disabled={payingBalanceId === b._id}
+                                    onClick={() => handlePayBalance(b)}
                                   >
-                                    Request Reschedule
+                                    {payingBalanceId === b._id
+                                      ? "Generating Link..."
+                                      : `Complete Payment (₹${Number(b.outstandingAmount || Math.max(0, Number(b.total || 0) - Number(b.paidAmount || 0))).toLocaleString("en-IN")})`}
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setActiveActionModal({ mode: "cancel", booking: b })}
-                                    style={{ padding: "4px 10px", borderRadius: "6px", border: "1px solid #dc2626", background: "#fff", color: "#dc2626", fontSize: "11.5px", fontWeight: 600, cursor: "pointer" }}
-                                  >
-                                    Cancel Booking
-                                  </button>
-                                </>
+                                </div>
                               )}
-                              {(b as any).refundState && (b as any).refundState !== "Not Applicable" && (
-                                <span style={{ fontSize: "11.5px", color: "#0f766e", fontWeight: 600 }}>
-                                  {(b as any).refundState === "Pending Admin Approval"
-                                    ? "Booking Cancelled — Refund Awaiting Processing"
-                                    : (b as any).refundState === "Approved — Pending Initiation" ||
-                                      (b as any).refundState === "Initiation In Progress"
-                                    ? "Refund Approved — Awaiting Initiation"
-                                    : (b as any).refundState === "Failed — Requires Action" ||
-                                      (b as any).refundState === "Reconciliation Required"
-                                    ? "Refund Requires Assistance"
-                                    : `Refund ${(b as any).refundState}`}{" "}
-                                  (₹{Number((b as any).refundAmount || 0).toLocaleString("en-IN")})
-                                </span>
+
+                              {(showUpcomingActions || matchedInvoice || isCancelled) && (
+                                <div className="dash-booking-actions-grid">
+                                  <div className="dash-booking-actions-left">
+                                    {showUpcomingActions && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          className="dash-btn-outline-green"
+                                          onClick={() => setActiveActionModal({ mode: "reschedule", booking: b })}
+                                        >
+                                          <Calendar size={13} />
+                                          <span>Request Reschedule</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="dash-btn-outline-red"
+                                          onClick={() => setActiveActionModal({ mode: "cancel", booking: b })}
+                                        >
+                                          <XCircle size={13} />
+                                          <span>Cancel Booking</span>
+                                        </button>
+                                      </>
+                                    )}
+
+                                    <button
+                                      type="button"
+                                      className="dash-btn-outline-green"
+                                      title={`View Cancellation Policy (${(b as any).policyVersion || "2026-11-v2"})`}
+                                      onClick={() =>
+                                        openPolicyModal("cancellation", {
+                                          policyVersion: (b as any).policyVersion || "2026-11-v2",
+                                        })
+                                      }
+                                    >
+                                      <ShieldCheck size={13} />
+                                      <span>Policy</span>
+                                    </button>
+                                  </div>
+
+                                  {matchedInvoice ? (
+                                    <div className="dash-booking-actions-right">
+                                      <button
+                                        type="button"
+                                        className="dash-btn-outline-neutral"
+                                        disabled={invoiceBusyKey === `dl:${b._id}`}
+                                        onClick={handleDownloadCustomerInvoice}
+                                        title="Download Invoice PDF"
+                                        aria-label="Download Invoice PDF"
+                                      >
+                                        <Download size={13} />
+                                        <span>{invoiceBusyKey === `dl:${b._id}` ? "Saving..." : "Download"}</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="dash-btn-solid-green"
+                                        disabled={invoiceBusyKey === `view:${b._id}`}
+                                        onClick={handleViewCustomerInvoice}
+                                      >
+                                        <FileText size={13} />
+                                        <span>{invoiceBusyKey === `view:${b._id}` ? "Opening..." : "View Invoice"}</span>
+                                        <ArrowRight size={13} />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="dash-invoice-unavailable">
+                                      Invoice not issued yet
+                                    </div>
+                                  )}
+                                </div>
                               )}
                             </div>
                           );
-                        })()}
+                        })}
                       </div>
-                    </div>
-                    <span
-                      className={`dash-status-pill ${
-                        String(b.status || "").toLowerCase() === "confirmed"
-                          ? "dash-status-confirmed"
-                          : "dash-status-pending"
-                      }`}
-                    >
-                      {(b as any).bookingState || b.status || "Confirmed"}
-                    </span>
-                  </div>
-                  );
-                })}
-              </div>
+                    )}
+                  </>
+                );
+              })()
             )}
           </div>
         </div>
-        {activeActionModal && getCustomerToken() && (
+        {activeActionModal && getCustomerToken() && createPortal(
           <CustomerBookingActionsModal
             mode={activeActionModal.mode}
             booking={activeActionModal.booking}
@@ -926,13 +1271,87 @@ export default function CustomerDashboard() {
               setActiveActionModal(null);
               fetchBookingsAndRequests();
             }}
-          />
+          />,
+          document.body
+        )}
+
+        {invoicePreview && createPortal(
+          <div
+            className="dash-invoice-modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Invoice ${invoicePreview.invoiceNumber}`}
+            onClick={() => {
+              if (invoicePreview.blobUrl) window.URL.revokeObjectURL(invoicePreview.blobUrl);
+              setInvoicePreview(null);
+            }}
+          >
+            <div className="dash-invoice-modal-card" onClick={(e) => e.stopPropagation()}>
+              <div className="dash-invoice-modal-header">
+                <div>
+                  <div className="dash-invoice-modal-title">Invoice {invoicePreview.invoiceNumber}</div>
+                  <div className="dash-invoice-modal-sub">Official Traviska Tax / Booking Invoice</div>
+                </div>
+                <div className="dash-invoice-modal-actions">
+                  {invoicePreview.blobUrl && (
+                    <>
+                      <a
+                        href={invoicePreview.blobUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="dash-btn-outline-neutral"
+                        style={{ textDecoration: "none", padding: "6px 10px" }}
+                      >
+                        <ExternalLink size={13} />
+                        <span>Open Tab</span>
+                      </a>
+                      <a
+                        href={invoicePreview.blobUrl}
+                        download={`${invoicePreview.invoiceNumber.replace(/\//g, "-")}.pdf`}
+                        className="dash-btn-solid-green"
+                        style={{ textDecoration: "none", padding: "6px 10px" }}
+                      >
+                        <Download size={13} />
+                        <span>Download</span>
+                      </a>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="dash-invoice-modal-close"
+                    onClick={() => {
+                      if (invoicePreview.blobUrl) window.URL.revokeObjectURL(invoicePreview.blobUrl);
+                      setInvoicePreview(null);
+                    }}
+                    aria-label="Close invoice preview"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+              </div>
+              {invoicePreview.blobUrl ? (
+                <iframe
+                  src={invoicePreview.blobUrl}
+                  title={`Invoice ${invoicePreview.invoiceNumber}`}
+                  className="dash-invoice-modal-frame"
+                />
+              ) : (
+                <iframe
+                  srcDoc={invoicePreview.htmlContent || ""}
+                  title={`Invoice ${invoicePreview.invoiceNumber}`}
+                  className="dash-invoice-modal-frame"
+                />
+              )}
+            </div>
+          </div>,
+          document.body
         )}
 
         {/* =========================================================
             FEATURE HIGHLIGHTS RIBBON BAR
             Exact pill shape, 5 features, dividers, and right map pin
            ========================================================= */}
+        <ScrollReveal delayMs={100}>
         <section className="dash-ribbon" aria-label="Dashboard Features">
           {/* 1. Discover */}
           <div className="dash-ribbon-item">
@@ -1003,6 +1422,7 @@ export default function CustomerDashboard() {
             <circle cx="12" cy="11" r="4.5" fill="#ffffff" />
           </svg>
         </section>
+        </ScrollReveal>
       </main>
 
       {/* =========================================================

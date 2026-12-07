@@ -165,18 +165,27 @@ function canAttachPolicyPdf() {
 /**
  * Builds the exact invoice email subject & body (text + HTML).
  */
-function buildInvoiceEmailContent(invoice) {
+function buildInvoiceEmailContent(invoice, options = {}) {
   const isTest = invoice.isSample || process.env.NODE_ENV !== "production";
-  const subject = isTest
-    ? "Traviska — Booking Confirmation & Invoice [TEST]"
+  const paymentStatus = invoice.paymentStatus || "Paid";
+  const isPartial = paymentStatus === "Partially Paid" && options.stage !== "balance_cleared";
+  const isBalanceCleared =
+    options.stage === "balance_cleared" ||
+    (paymentStatus === "Paid" && invoice.paymentSummary?.paymentType === "Balance" && Number(invoice.pricing?.balanceDuePaise || 0) === 0);
+
+  const subjectBase = isPartial
+    ? `Traviska — Booking Confirmed (Partial Payment) (${invoice.invoiceNumber})`
+    : isBalanceCleared
+    ? `Traviska — Balance Cleared & Full Invoice (${invoice.invoiceNumber})`
     : "Traviska — Booking Confirmation & Invoice";
+  const subject = isTest ? `${subjectBase} [TEST]` : subjectBase;
 
   const customerName = invoice.customerSnapshot?.name || "Traveller";
   const tripName = invoice.tripSnapshot?.title || "Traviska Trip";
   const bookingId = invoice.bookingCode || "—";
   const travelDate = invoice.tripSnapshot?.travelDate || "—";
   const amountReceived = formatINR(invoice.pricing?.netPaidPaise || 0);
-  const paymentStatus = invoice.paymentStatus || "Paid";
+  const balanceDue = formatINR(invoice.pricing?.balanceDuePaise || 0);
 
   const testWarning = invoice.isSample
     ? "[TEST / SAMPLE NOTICE: No money was collected and no actual booking was confirmed.]"
@@ -184,28 +193,50 @@ function buildInvoiceEmailContent(invoice) {
 
   const policyAttachName = canAttachPolicyPdf() ? getPolicyAttachmentFilename(POLICY_VERSION) : "";
 
+  const details = [
+    { label: "Invoice Number", value: invoice.invoiceNumber || "—" },
+    { label: "Booking ID", value: bookingId },
+    { label: "Trip", value: tripName },
+    { label: "Travel Date", value: travelDate },
+    { label: "Payment Status", value: paymentStatus },
+    { label: isPartial ? "Advance Paid" : "Total Paid", value: amountReceived, highlight: !isPartial },
+  ];
+  if (isPartial) {
+    details.push({ label: "Pending Balance Due", value: balanceDue, highlight: true });
+  } else if (isBalanceCleared) {
+    details.push({ label: "Remaining Balance", value: "₹0.00" });
+  }
+
   const rendered = renderCustomerEmail({
-    eyebrow: "BOOKING CONFIRMATION",
+    eyebrow: isPartial ? "PARTIAL PAYMENT RECEIVED" : isBalanceCleared ? "BALANCE CLEARED" : "BOOKING CONFIRMATION",
     statusLabel: paymentStatus,
     statusTone: paymentStatus === "Paid" ? "success" : "warning",
-    title: "Booking Confirmed",
-    previewText: `Booking ${bookingId} confirmed for ${tripName}`,
+    title: isPartial
+      ? "Booking Confirmed — Balance Pending"
+      : isBalanceCleared
+      ? "Balance Cleared — Enjoy Your Trip!"
+      : "Booking Confirmed",
+    previewText: isPartial
+      ? `Booking ${bookingId} confirmed with partial payment. Balance due: ${balanceDue}`
+      : isBalanceCleared
+      ? `Balance cleared for ${tripName} (${bookingId}). Enjoy your trip!`
+      : `Booking ${bookingId} confirmed for ${tripName}`,
     customerName,
     introParagraphs: [
       testWarning,
-      "Thank you for choosing Traviska. Your booking payment has been processed and your invoice is attached.",
+      isPartial
+        ? `Thank you for choosing Traviska. Your advance payment of ${amountReceived} has been received and your seat is confirmed. Your partial payment invoice is attached.`
+        : isBalanceCleared
+        ? `Your remaining trip balance has been received and cleared! Your updated full payment invoice (showing both advance and balance payments) is attached.`
+        : "Thank you for choosing Traviska. Your booking payment has been processed and your invoice is attached.",
     ],
-    details: [
-      { label: "Invoice Number", value: invoice.invoiceNumber || "—" },
-      { label: "Booking ID", value: bookingId },
-      { label: "Trip", value: tripName },
-      { label: "Travel Date", value: travelDate },
-      { label: "Payment Status", value: paymentStatus },
-      { label: "Amount Received", value: amountReceived, highlight: true },
-    ],
-    nextStepsTitle: "What happens next?",
-    nextStepsBody:
-      "Please find your invoice attached as a PDF. You can view your booking details, pickup point, and itinerary anytime in My Trips.",
+    details,
+    nextStepsTitle: isPartial ? "How to clear your remaining balance?" : "What happens next?",
+    nextStepsBody: isPartial
+      ? `You can pay your remaining balance of ${balanceDue} online from your Traviska Dashboard / payment link, or pay directly to your Trip Captain before the trip starts.`
+      : isBalanceCleared
+      ? "All payments for your expedition are now complete. Enjoy your trip with Traviska!"
+      : "Please find your invoice attached as a PDF. You can view your booking details, pickup point, and itinerary anytime in My Trips.",
     ctaLabel: "View My Trips",
     ctaUrl: "https://traviska.com/customer/dashboard",
     policyAttachmentName: policyAttachName,
@@ -467,8 +498,8 @@ async function dispatchEmailWithAttachment({
  * Sends invoice PDF email and updates delivery tracking on the Invoice document.
  * Never marks "Delivered" merely because SMTP accepted the message — marks "Accepted by Provider".
  */
-async function sendInvoiceEmail({ invoice, pdfBuffer, pdfFileName }) {
-  const { subject, text, html } = buildInvoiceEmailContent(invoice);
+async function sendInvoiceEmail({ invoice, pdfBuffer, pdfFileName, stage = "initial" }) {
+  const { subject, text, html } = buildInvoiceEmailContent(invoice, { stage });
   return dispatchEmailWithAttachment({
     invoice,
     pdfBuffer,

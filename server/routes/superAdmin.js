@@ -273,7 +273,8 @@ module.exports = function superAdminRoutes({ authMiddleware, superAdminMiddlewar
       }
 
       if (search) {
-        const regex = new RegExp(search.trim(), "i");
+        const escaped = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const regex = new RegExp(escaped, "i");
         staffQuery.$or = [{ name: regex }, { email: regex }, { department: regex }];
       }
 
@@ -290,7 +291,8 @@ module.exports = function superAdminRoutes({ authMiddleware, superAdminMiddlewar
           expiresAt: { $gt: now },
         };
         if (search) {
-          const regex = new RegExp(search.trim(), "i");
+          const escaped = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const regex = new RegExp(escaped, "i");
           inviteQuery.$or = [{ name: regex }, { email: regex }, { department: regex }];
         }
         invitations = await StaffInvitation.find(inviteQuery)
@@ -372,7 +374,8 @@ module.exports = function superAdminRoutes({ authMiddleware, superAdminMiddlewar
       }
 
       if (search) {
-        const regex = new RegExp(search.trim(), "i");
+        const escaped = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const regex = new RegExp(escaped, "i");
         custAndClauses.push({
           $or: [
             { name: regex },
@@ -1311,7 +1314,8 @@ module.exports = function superAdminRoutes({ authMiddleware, superAdminMiddlewar
       const { search = "", stage = "" } = req.query;
       const query = {};
       if (search) {
-        const regex = new RegExp(search.trim(), "i");
+        const escaped = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const regex = new RegExp(escaped, "i");
         query.$or = [{ name: regex }, { email: regex }, { phone: regex }, { tripTitle: regex }];
       }
       if (stage && stage !== "all") {

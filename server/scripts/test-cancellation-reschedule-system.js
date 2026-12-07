@@ -47,17 +47,24 @@ async function runTests() {
   // 1. Pure Policy Boundary Tests
   const now = new Date("2026-12-01T10:00:00.000+05:30");
 
-  await test("1. Policy: 15+ days -> 90%, 7-14 days -> 50%, 72h-7d -> 25%, <72h -> 0%, Company -> 100%", async () => {
-    const d16 = new Date(now.getTime() + 16 * 24 * 3600 * 1000);
+  await test("1. Policy: Weekend (>7d, >72h-7d 50%, 24-72h 25%, <24h 0%), Extended (>=30d 50%, <30d 0%), Company -> 100%", async () => {
+    const d35 = new Date(now.getTime() + 35 * 24 * 3600 * 1000);
     const d10 = new Date(now.getTime() + 10 * 24 * 3600 * 1000);
     const d4 = new Date(now.getTime() + 4 * 24 * 3600 * 1000);
     const d2 = new Date(now.getTime() + 48 * 3600 * 1000);
+    const d12h = new Date(now.getTime() + 12 * 3600 * 1000);
 
-    assert.strictEqual(calculateCancellationRefund({ amountPaidRupees: 10000, departureDate: d16, now }).refundPercentage, 90);
-    assert.strictEqual(calculateCancellationRefund({ amountPaidRupees: 10000, departureDate: d10, now }).refundPercentage, 50);
-    assert.strictEqual(calculateCancellationRefund({ amountPaidRupees: 10000, departureDate: d4, now }).refundPercentage, 25);
-    assert.strictEqual(calculateCancellationRefund({ amountPaidRupees: 10000, departureDate: d2, now }).refundPercentage, 0);
-    const comp = calculateCancellationRefund({ amountPaidRupees: 10000, departureDate: d2, source: "Traviska", now });
+    // Weekend: >7d deducts only initialBookingAmount (never twice); >72h-7d -> 50% charge; 24-72h -> 75% charge; <24h -> 100% charge
+    assert.strictEqual(calculateCancellationRefund({ amountPaidRupees: 10000, initialBookingAmountRupees: 1000, departureDate: d10, now }).eligibleRefundRupees, 9000);
+    assert.strictEqual(calculateCancellationRefund({ amountPaidRupees: 10000, initialBookingAmountRupees: 1000, departureDate: d4, now }).eligibleRefundRupees, 5000);
+    assert.strictEqual(calculateCancellationRefund({ amountPaidRupees: 10000, departureDate: d2, now }).refundPercentage, 25);
+    assert.strictEqual(calculateCancellationRefund({ amountPaidRupees: 10000, departureDate: d12h, now }).refundPercentage, 0);
+
+    // Extended Domestic: >=30d -> 50% charge; <30d -> 100% charge
+    assert.strictEqual(calculateCancellationRefund({ amountPaidRupees: 20000, tripCategory: "extended", departureDate: d35, now }).eligibleRefundRupees, 10000);
+    assert.strictEqual(calculateCancellationRefund({ amountPaidRupees: 20000, tripCategory: "extended", departureDate: d10, now }).eligibleRefundRupees, 0);
+
+    const comp = calculateCancellationRefund({ amountPaidRupees: 10000, departureDate: d12h, source: "Traviska", now });
     assert.strictEqual(comp.refundPercentage, 100);
     assert.strictEqual(comp.eligibleRefundRupees, 10000);
   });
@@ -82,9 +89,10 @@ async function runTests() {
     assert.strictEqual(under72.requiresAdminApproval, true);
   });
 
-  await test("3. WhatsApp Feature Gate blocks unapproved templates", async () => {
+  await test("3. WhatsApp Feature Gate allows approved templates and blocks unapproved ones", async () => {
     assert.strictEqual(isWhatsAppTemplateApproved("traviska_refund_initiated"), true);
-    assert.strictEqual(isWhatsAppTemplateApproved("traviska_booking_cancelled"), false);
+    assert.strictEqual(isWhatsAppTemplateApproved("traviska_booking_cancelled"), true);
+    assert.strictEqual(isWhatsAppTemplateApproved("unapproved_test_template"), false);
   });
 
   // 2. Route Integration Tests (in-memory stores)
@@ -255,7 +263,7 @@ async function runTests() {
       assert.strictEqual(res.statusCode, 403);
     });
 
-    await test("5. Customer A cancels 2-pax booking (20d out -> 90% = ₹9,000), releases 2 seats once, persists request & failed email outbox", async () => {
+    await test("5. Customer A cancels 2-pax booking (20d out -> ₹10,000), releases 2 seats once, persists request & failed email outbox", async () => {
       const res1 = createMockRes();
       await custCancel({
         params: { id: bookingsStore[0]._id },
@@ -263,7 +271,7 @@ async function runTests() {
         currentUser: { _id: custAId, email: "alice@example.com" },
       }, res1);
       assert.strictEqual(res1.statusCode, 200);
-      assert.strictEqual(res1.body.preview.eligibleRefundRupees, 9000);
+      assert.strictEqual(res1.body.preview.eligibleRefundRupees, 10000);
       assert.strictEqual(slotsMap.get(String(slot1Id)).bookedSlots, 2, "4 -> 2 seats");
       assert.strictEqual(bookingsStore[0].status, "Cancelled");
       assert.ok(outboxStore.some((o) => o.audience === "staff"), "Staff alert queued");
