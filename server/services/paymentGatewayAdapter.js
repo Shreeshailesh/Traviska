@@ -387,10 +387,11 @@ class RazorpayGatewayAdapter extends BasePaymentGatewayAdapter {
 
   async createPaymentRequest({ bookingId, bookingCode, requestCode, amountPaise, expiresAt, baseUrl, customer }) {
     const client = this.getClient();
-    const expireBySec = Math.max(
-      Math.floor(Date.now() / 1000) + 960,
-      Math.floor(new Date(expiresAt || Date.now() + 3600000).getTime() / 1000)
-    );
+    const nowSec = Math.floor(Date.now() / 1000);
+    const minExpireBySec = nowSec + 960; // Razorpay requires >= 15 min (900s); +960s adds 1-min safety buffer
+    const maxExpireBySec = nowSec + 365 * 24 * 60 * 60;
+    const requestedExpireBySec = Math.floor(new Date(expiresAt || Date.now() + 3600000).getTime() / 1000);
+    const expireBySec = Math.min(maxExpireBySec, Math.max(minExpireBySec, requestedExpireBySec));
     const digitsPhone = String(customer?.phone || "").replace(/\D/g, "");
     const e164Phone = digitsPhone.length === 10 ? `+91${digitsPhone}` : digitsPhone.length > 10 ? `+${digitsPhone}` : undefined;
 

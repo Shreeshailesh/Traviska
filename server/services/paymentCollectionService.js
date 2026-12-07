@@ -355,7 +355,8 @@ async function createPaymentRequestForBooking({
   const adapter = getGatewayAdapter(effectiveProvider);
   const requestCode = formatPayReqCode();
   const rawToken = crypto.randomBytes(16).toString("hex");
-  const expiresAt = new Date(Date.now() + Math.max(5, Number(expiryMinutes) || 60) * 60 * 1000);
+  const minExpiryMinutes = effectiveProvider === "razorpay" ? 16 : 5;
+  const expiresAt = new Date(Date.now() + Math.max(minExpiryMinutes, Number(expiryMinutes) || 60) * 60 * 1000);
 
   const gatewayRes =
     normalizedType === "DynamicQR"

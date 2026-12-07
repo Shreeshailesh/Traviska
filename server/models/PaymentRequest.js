@@ -36,8 +36,8 @@ const paymentRequestSchema = new mongoose.Schema(
     },
     provider: {
       type: String,
-      enum: ["icici", "simulator", "manual"],
-      default: "icici",
+      enum: ["razorpay", "icici", "simulator", "manual"],
+      default: "razorpay",
       index: true,
     },
     merchantAccountRef: {
