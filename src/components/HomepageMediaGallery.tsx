@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import axios from "axios";
-import { Camera, ZoomIn, X, ChevronLeft, ChevronRight, Play } from "lucide-react";
+import { ZoomIn, X, ChevronLeft, ChevronRight, Play } from "lucide-react";
 import { API_BASE_URL } from "../api";
 import { getOptimizedMediaUrl } from "../lib/mediaUrl";
 import { TitleBrush } from "./HomeIllustrations";
@@ -183,11 +183,52 @@ const MediaCard: React.FC<MediaCardProps> = React.memo(
     useEffect(() => {
       const video = videoRef.current;
       if (!video || !isVideo) return;
-      const playPromise = video.play();
-      if (playPromise !== undefined) {
-        playPromise.catch(() => {});
+
+      // Ensure muted & playsInline attributes are set on the DOM node for iOS/Android autoplay
+      video.muted = true;
+      video.defaultMuted = true;
+      video.playsInline = true;
+      video.setAttribute("muted", "");
+      video.setAttribute("playsinline", "");
+      video.setAttribute("webkit-playsinline", "");
+
+      const tryPlay = () => {
+        if (video.paused) {
+          const p = video.play();
+          if (p !== undefined) p.catch(() => {});
+        }
+      };
+
+      tryPlay();
+
+      // Mobile browsers often pause off-screen marquee videos; resume as soon as they enter view
+      let observer: IntersectionObserver | null = null;
+      if (typeof IntersectionObserver !== "undefined") {
+        observer = new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              if (entry.isIntersecting) {
+                tryPlay();
+              }
+            }
+          },
+          { threshold: 0.05 }
+        );
+        observer.observe(video);
       }
-    }, [isVideo]);
+
+      const handleVisibility = () => {
+        if (!document.hidden) tryPlay();
+      };
+      document.addEventListener("visibilitychange", handleVisibility);
+      window.addEventListener("touchstart", tryPlay, { passive: true, once: true });
+
+      return () => {
+        observer?.disconnect();
+        document.removeEventListener("visibilitychange", handleVisibility);
+        window.removeEventListener("touchstart", tryPlay);
+      };
+    }, [isVideo, optimizedVideoUrl]);
 
     return (
       <div
@@ -209,7 +250,11 @@ const MediaCard: React.FC<MediaCardProps> = React.memo(
             muted
             loop
             playsInline
-            preload="metadata"
+            preload="auto"
+            onCanPlay={(e) => {
+              const v = e.currentTarget;
+              if (v.paused) v.play().catch(() => {});
+            }}
           />
         ) : (
           <img
@@ -375,7 +420,6 @@ export const HomepageMediaGallery: React.FC = () => {
       {/* Header Matching Existing Traviska Aesthetic */}
       <div className="gallery-header-container">
         <div className="gallery-badge">
-          <Camera size={13} className="gallery-badge-icon" />
           <span>MOMENTS WITH TRAVISKA</span>
         </div>
         <h2 className="gallery-main-title">The Journey, In Frames.</h2>

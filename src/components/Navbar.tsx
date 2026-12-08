@@ -290,6 +290,9 @@ function Navbar() {
   };
 
   const handleSearch = () => {
+    setMenuOpen(false);
+    setNotifOpen(false);
+    setUserDropdownOpen(false);
     if (searchQuery.trim()) {
       navigate(`/trips?search=${encodeURIComponent(searchQuery.trim())}`);
     } else {

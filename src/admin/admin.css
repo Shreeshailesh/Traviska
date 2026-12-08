@@ -423,6 +423,17 @@
   border: 2px solid #ffffff;
 }
 
+@media (max-width: 640px) {
+  .admin-notif-popover {
+    position: fixed !important;
+    top: 62px !important;
+    left: 12px !important;
+    right: 12px !important;
+    width: auto !important;
+    max-width: none !important;
+  }
+}
+
 .admin-user-profile-pill {
   display: flex;
   align-items: center;

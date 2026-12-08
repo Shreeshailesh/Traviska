@@ -552,6 +552,7 @@ export const Topbar: React.FC<TopbarProps> = ({ onToggleSidebar }) => {
 
           {notifOpen && (
             <div
+              className="admin-notif-popover"
               style={{
                 position: "absolute",
                 top: "100%",

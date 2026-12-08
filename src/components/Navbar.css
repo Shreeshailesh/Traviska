@@ -694,6 +694,14 @@
    =========================== */
 
 @media (max-width: 900px) {
+  .nav-notif-popover {
+    position: fixed;
+    top: 68px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-width: none;
+  }
   .nav-desktop-auth,
   .navbar .nav-links .nav-desktop-auth {
     display: none !important;

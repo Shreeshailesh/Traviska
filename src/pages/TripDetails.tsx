@@ -1,5 +1,6 @@
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { useEffect, useState, useMemo, useRef } from "react";
+import { createPortal } from "react-dom";
 import axios from "axios";
 import { SEO } from "../components/SEO";
 import {
@@ -10,10 +11,7 @@ import {
   Activity,
   Leaf,
   Star,
-  Mountain,
-  Trees,
   Camera,
-  Tent,
   User,
   ArrowRight,
   ShieldCheck,
@@ -549,10 +547,32 @@ function TripDetails() {
               <h2 className="card-box-title">About This Trip</h2>
             </div>
 
-            <p className="trip-description-text">
-              {trip.description ||
-                "Experience the misty hills, lush forests, and serene landscapes, a perfect getaway for nature lovers and adventure seekers."}
-            </p>
+            <div className="trip-description-text">
+              {(() => {
+                const rawDesc = (
+                  trip.description ||
+                  "Experience the misty hills, lush forests, and serene landscapes, a perfect getaway for nature lovers and adventure seekers."
+                ).trim();
+                // If admin wrote paragraphs separated by newlines, preserve them;
+                // otherwise break a multi-sentence wall of text after 2 sentences for readability.
+                const explicitParas = rawDesc.split(/\n+/).map((p: string) => p.trim()).filter(Boolean);
+                const paras =
+                  explicitParas.length > 1
+                    ? explicitParas
+                    : (() => {
+                        const sentences = rawDesc.match(/[^.!?]+[.!?]+/g);
+                        if (sentences && sentences.length >= 2) {
+                          return [sentences[0].trim(), sentences.slice(1).join(" ").trim()];
+                        }
+                        return [rawDesc];
+                      })();
+                return paras.map((p: string, idx: number) => (
+                  <p key={idx} className={idx === 0 ? "trip-desc-lead" : "trip-desc-body"}>
+                    {p}
+                  </p>
+                ));
+              })()}
+            </div>
 
             {/* Quick 4-item Specs row */}
             <div className="trip-specs-row">
@@ -647,31 +667,41 @@ function TripDetails() {
 
             <div className="trip-subcol-stack">
           {/* CARD 3: TRIP HIGHLIGHTS */}
-          <div className="trip-card-box">
-            <div className="card-box-header">
+          <div className="trip-card-box trip-highlights-editorial">
+            <div className="card-box-header" style={{ marginBottom: "12px", paddingBottom: "12px", borderBottom: "1px solid #eef2ef" }}>
               <div className="header-icon-circle green">
-                <Star size={18} />
+                <Star size={17} />
               </div>
-              <h2 className="card-box-title">Trip Highlights</h2>
+              <div>
+                <h2 className="card-box-title" style={{ margin: 0 }}>Trip Highlights</h2>
+                <span style={{ fontSize: "12px", color: "#64748b", fontWeight: 500 }}>
+                  Curated experiences included in this itinerary
+                </span>
+              </div>
             </div>
 
             <div className="highlights-pills-grid">
-              <div className="highlight-pill">
-                <Mountain size={20} className="highlight-pill-icon" />
-                <span>Scenic viewpoints</span>
-              </div>
-              <div className="highlight-pill">
-                <Trees size={20} className="highlight-pill-icon" />
-                <span>Lush green trails</span>
-              </div>
-              <div className="highlight-pill">
-                <Camera size={20} className="highlight-pill-icon" />
-                <span>Waterfalls &amp; nature spots</span>
-              </div>
-              <div className="highlight-pill">
-                <Tent size={20} className="highlight-pill-icon" />
-                <span>Campfire &amp; group activities</span>
-              </div>
+              {(() => {
+                const parsedHighlights = trip.highlights?.trim()
+                  ? trip.highlights
+                      .split(/\n|•|,/)
+                      .map((s: string) => s.trim())
+                      .filter(Boolean)
+                  : [
+                      "Scenic viewpoints",
+                      "Lush green trails",
+                      "Waterfalls & nature spots",
+                      "Campfire & group activities",
+                    ];
+                return parsedHighlights.map((hl: string, idx: number) => (
+                  <div key={idx} className="highlight-pill">
+                    <span className="highlight-index-num">
+                      {String(idx + 1).padStart(2, "0")}
+                    </span>
+                    <span className="highlight-pill-text">{hl}</span>
+                  </div>
+                ));
+              })()}
             </div>
           </div>
 
@@ -727,14 +757,30 @@ function TripDetails() {
 
             <div className="trip-tab-content-panel">
               {activeTab === "overview" && (
-                <div className="tab-pane">
-                  <p>
-                    {trip.highlights?.trim() ||
-                      trip.description ||
-                      `A refreshing ${
-                        trip.duration || "expedition"
-                      } to ${trip.title}, filled with nature, adventure, and unforgettable experiences. Explore hills, waterfalls, and local attractions with like-minded travellers.`}
+                <div className="tab-pane" style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+                  <p style={{ margin: 0, color: "#1e293b", lineHeight: 1.65, fontSize: "14px" }}>
+                    {trip.description?.trim() ||
+                      `A refreshing ${trip.duration || "expedition"} to ${trip.title}, filled with nature, adventure, and unforgettable experiences with like-minded travellers.`}
                   </p>
+
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "8px", paddingTop: "8px", borderTop: "1px solid #f1f5f9" }}>
+                    {trip.duration && (
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "9px 11px", borderRadius: "10px", background: "#f8faf8", border: "1px solid #e5ece5", fontSize: "12.5px", color: "#1e293b", fontWeight: 600 }}>
+                        <Calendar size={15} color="#166534" />
+                        <span>{trip.duration}</span>
+                      </div>
+                    )}
+                    {trip.location && (
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "9px 11px", borderRadius: "10px", background: "#f8faf8", border: "1px solid #e5ece5", fontSize: "12.5px", color: "#1e293b", fontWeight: 600 }}>
+                        <MapPin size={15} color="#166534" />
+                        <span>{trip.location}</span>
+                      </div>
+                    )}
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "9px 11px", borderRadius: "10px", background: "#f8faf8", border: "1px solid #e5ece5", fontSize: "12.5px", color: "#1e293b", fontWeight: 600 }}>
+                      <ShieldCheck size={15} color="#166534" />
+                      <span>Captain-Led Group</span>
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -771,7 +817,9 @@ function TripDetails() {
 
                         return entries.map((entry, idx) => (
                           <div key={idx} className="trip-timeline-item">
-                            <div className="trip-timeline-dot">{idx + 1}</div>
+                            <div className="trip-timeline-dot" aria-hidden="true">
+                              <Calendar size={13} />
+                            </div>
                             <div className="trip-timeline-body">
                               <div style={{ fontWeight: 700, color: "#0e3820", marginBottom: entry.details.length ? "4px" : 0 }}>
                                 {entry.title}
@@ -794,66 +842,102 @@ function TripDetails() {
 
               {activeTab === "inclusions" && (
                 <div className="tab-pane">
-                  {trip.inclusions?.trim() ? (
-                    <ul className="tab-list">
-                      {trip.inclusions
-                        .split("\n")
-                        .filter((s: string) => s.trim())
-                        .map((item: string, idx: number) => (
-                          <li key={idx}>{item.trim()}</li>
-                        ))}
-                    </ul>
-                  ) : (
-                    <ul className="tab-list">
-                      <li>Accommodation in eco-lodges / nature campsites</li>
-                      <li>Certified outdoor trip captain &amp; local guides</li>
-                      <li>Standard meals and refreshment stops as per itinerary</li>
-                      <li>Entry permits and local toll fees</li>
-                    </ul>
-                  )}
+                  <div style={{ display: "flex", flexDirection: "column" }}>
+                    {(trip.inclusions?.trim()
+                      ? trip.inclusions.split("\n").map((s: string) => s.trim()).filter(Boolean)
+                      : [
+                          "Accommodation in eco-lodges / nature campsites",
+                          "Certified outdoor trip captain & local guides",
+                          "Standard meals and refreshment stops as per itinerary",
+                          "Entry permits and local toll fees",
+                        ]
+                    ).map((item: string, idx: number, arr: string[]) => (
+                      <div
+                        key={idx}
+                        style={{
+                          display: "flex",
+                          alignItems: "flex-start",
+                          gap: "10px",
+                          padding: "10px 2px",
+                          borderBottom: idx === arr.length - 1 ? "none" : "1px solid #f1f5f9",
+                          fontSize: "13.5px",
+                          color: "#1e293b",
+                          lineHeight: 1.5,
+                        }}
+                      >
+                        <CheckCircle2 size={16} color="#16a34a" style={{ flexShrink: 0, marginTop: "3px" }} />
+                        <span>{item}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 
               {activeTab === "exclusions" && (
                 <div className="tab-pane">
-                  {trip.exclusions?.trim() ? (
-                    <ul className="tab-list">
-                      {trip.exclusions
-                        .split("\n")
-                        .filter((s: string) => s.trim())
-                        .map((item: string, idx: number) => (
-                          <li key={idx}>{item.trim()}</li>
-                        ))}
-                    </ul>
-                  ) : (
-                    <ul className="tab-list">
-                      <li>Personal expenses, laundry, and tips</li>
-                      <li>Any activity not explicitly mentioned in inclusions</li>
-                      <li>Personal travel insurance</li>
-                    </ul>
-                  )}
+                  <div style={{ display: "flex", flexDirection: "column" }}>
+                    {(trip.exclusions?.trim()
+                      ? trip.exclusions.split("\n").map((s: string) => s.trim()).filter(Boolean)
+                      : [
+                          "Personal expenses, laundry, and tips",
+                          "Any activity not explicitly mentioned in inclusions",
+                          "Personal travel insurance",
+                        ]
+                    ).map((item: string, idx: number, arr: string[]) => (
+                      <div
+                        key={idx}
+                        style={{
+                          display: "flex",
+                          alignItems: "flex-start",
+                          gap: "10px",
+                          padding: "10px 2px",
+                          borderBottom: idx === arr.length - 1 ? "none" : "1px solid #f1f5f9",
+                          fontSize: "13.5px",
+                          color: "#334155",
+                          lineHeight: 1.5,
+                        }}
+                      >
+                        <X size={16} color="#dc2626" style={{ flexShrink: 0, marginTop: "3px" }} />
+                        <span>{item}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 
               {activeTab === "other" && (
                 <div className="tab-pane">
-                  {trip.thingsToCarry?.trim() ? (
-                    <ul className="tab-list">
-                      {trip.thingsToCarry
-                        .split("\n")
-                        .filter((s: string) => s.trim())
-                        .map((item: string, idx: number) => (
-                          <li key={idx}>{item.trim()}</li>
-                        ))}
-                    </ul>
-                  ) : (
-                    <ul className="tab-list">
-                      <li>Carry a valid government-issued photo ID.</li>
-                      <li>Wear comfortable trekking shoes with good grip.</li>
-                      <li>Carry personal reusable water bottles and rain protection.</li>
-                      <li>Follow all safety protocols and leader guidelines.</li>
-                    </ul>
-                  )}
+                  <div style={{ fontSize: "11.5px", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "#64748b", marginBottom: "6px" }}>
+                    Things to Carry &amp; Guidelines
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column" }}>
+                    {(trip.thingsToCarry?.trim()
+                      ? trip.thingsToCarry.split("\n").map((s: string) => s.trim()).filter(Boolean)
+                      : [
+                          "Carry a valid government-issued photo ID.",
+                          "Wear comfortable trekking shoes with good grip.",
+                          "Carry personal reusable water bottles and rain protection.",
+                          "Follow all safety protocols and leader guidelines.",
+                        ]
+                    ).map((item: string, idx: number, arr: string[]) => (
+                      <div
+                        key={idx}
+                        style={{
+                          display: "flex",
+                          alignItems: "flex-start",
+                          gap: "10px",
+                          padding: "10px 2px",
+                          borderBottom: idx === arr.length - 1 ? "none" : "1px solid #f1f5f9",
+                          fontSize: "13.5px",
+                          color: "#1e293b",
+                          lineHeight: 1.5,
+                        }}
+                      >
+                        <Info size={15} color="#166534" style={{ flexShrink: 0, marginTop: "3px" }} />
+                        <span>{item}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -1063,24 +1147,25 @@ function TripDetails() {
       {/* ============================================================
           CUSTOMER TRIP ENQUIRY MODAL (Direct to Sales Portal)
           ============================================================ */}
-      {isEnquireModalOpen && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 9999,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "16px",
-            backgroundColor: "rgba(0, 0, 0, 0.75)",
-            backdropFilter: "blur(4px)",
-            overflowY: "auto",
-          }}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setIsEnquireModalOpen(false);
-          }}
-        >
+      {isEnquireModalOpen &&
+        createPortal(
+          <div
+            style={{
+              position: "fixed",
+              inset: 0,
+              zIndex: 99999,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: "16px",
+              backgroundColor: "rgba(0, 0, 0, 0.75)",
+              backdropFilter: "blur(4px)",
+              overflowY: "auto",
+            }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setIsEnquireModalOpen(false);
+            }}
+          >
           <div
             style={{
               width: "100%",
@@ -1341,7 +1426,8 @@ function TripDetails() {
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Mobile Sticky Bottom Booking Bar */}

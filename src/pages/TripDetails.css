@@ -69,25 +69,26 @@
 .trip-enquire-btn {
   width: 100%;
   margin-top: 10px;
-  padding: 11px 16px;
-  background: #eef6ea;
-  border: 1px solid #b9deb4;
-  border-radius: 14px;
-  color: #164321;
+  padding: 11px 18px;
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  border-radius: 999px;
+  color: #1f2937;
   font-size: 13.5px;
-  font-weight: 700;
+  font-weight: 600;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
   font-family: inherit;
 }
 
 .trip-enquire-btn:hover {
-  background: #dfeed8;
+  background: #f8faf8;
   border-color: #164321;
+  color: #164321;
 }
 
 .trip-itinerary-timeline {
@@ -403,10 +404,28 @@
 }
 
 .trip-description-text {
-  font-size: 15px;
-  line-height: 1.7;
-  color: #374151;
+  border-left: 3px solid #166534;
+  padding-left: 14px;
   margin: 0 0 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.trip-desc-lead {
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.65;
+  color: #111827;
+  margin: 0;
+}
+
+.trip-desc-body {
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.65;
+  color: #4b5563;
+  margin: 0;
 }
 
 /* 4-Specs Row (Duration, Seats, Difficulty, Category) */
@@ -529,7 +548,7 @@
   background: #2e6224;
 }
 
-/* Trip Highlights (2x2 Sleek Green Feature Pills) */
+/* Trip Highlights (Clean 2-Per-Row Boxes) */
 .highlights-pills-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -538,29 +557,33 @@
 
 .highlight-pill {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  background: #eef6ea;
-  border: 1px solid #d5e7ce;
-  padding: 10px 12px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  background: #eceee9;
+  border: 1px solid #d5d9d0;
+  padding: 12px 13px;
   border-radius: 12px;
-  font-size: 12.5px;
-  font-weight: 700;
-  line-height: 1.25;
-  color: #164321;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #111827;
   min-width: 0;
+  height: 100%;
 }
 
-.highlight-pill-icon {
-  width: 16px;
-  height: 16px;
-  color: #164321;
-  flex-shrink: 0;
+.highlight-index-num {
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #1f2937;
+  opacity: 0.7;
+  letter-spacing: 0.06em;
 }
 
-.highlight-pill-icon {
-  color: #2e6224;
-  flex-shrink: 0;
+.highlight-pill-text {
+  overflow-wrap: anywhere;
 }
 
 /* Tabbed Content */
@@ -1209,9 +1232,9 @@
   }
 
   .highlight-pill {
-    padding: 10px 10px;
-    font-size: 12px;
-    gap: 7px;
+    padding: 10px 11px;
+    font-size: 12.5px;
+    gap: 5px;
   }
 
   .dates-selector-grid {

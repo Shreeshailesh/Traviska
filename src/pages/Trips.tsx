@@ -47,7 +47,22 @@ function Trips() {
 
   const { trips, loading, error, retry } = useTrips();
 
-  const activeQuery = (inlineQuery || searchQuery).toLowerCase().trim();
+  // Keep inline search synced when Navbar ?search= changes
+  useEffect(() => {
+    setInlineQuery(searchQuery);
+  }, [searchQuery]);
+
+  // Auto-scroll to catalog results when arriving via Navbar ?search=
+  useEffect(() => {
+    if (searchQuery.trim() && !loading) {
+      const el = document.getElementById("trips-catalog-grid");
+      if (el) {
+        setTimeout(() => el.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+      }
+    }
+  }, [searchQuery, loading]);
+
+  const activeQuery = inlineQuery.toLowerCase().trim();
 
   const filteredTrips = trips.filter((trip) => {
     const matchesDuration =
@@ -62,7 +77,10 @@ function Trips() {
     return (
       trip.title?.toLowerCase().includes(activeQuery) ||
       trip.location?.toLowerCase().includes(activeQuery) ||
-      trip.description?.toLowerCase().includes(activeQuery)
+      trip.description?.toLowerCase().includes(activeQuery) ||
+      trip.duration?.toLowerCase().includes(activeQuery) ||
+      trip.highlights?.toLowerCase().includes(activeQuery) ||
+      trip.itinerary?.toLowerCase().includes(activeQuery)
     );
   });
 
@@ -312,7 +330,19 @@ function Trips() {
               <input
                 type="search"
                 value={inlineQuery}
-                onChange={(e) => setInlineQuery(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setInlineQuery(val);
+                  if (!val.trim() && searchQuery) {
+                    setSearchParams({});
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    scrollToCatalog();
+                  }
+                }}
                 placeholder="Search destination, trail, or duration..."
                 aria-label="Search destination, trail, or duration"
               />

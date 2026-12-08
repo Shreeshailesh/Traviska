@@ -431,15 +431,16 @@
 .lx-tagline-band {
   background: var(--lx-bg-deep);
   color: #ffffff;
-  padding: 72px 32px 64px;
+  padding: 64px 32px 32px;
   border-top: none;
   border-bottom: none;
   font-family: "Manrope", "Outfit", system-ui, sans-serif;
 }
 
 .lx-tagline-inner {
-  max-width: 960px;
+  max-width: 1200px;
   margin: 0 auto;
+  text-align: left;
 }
 
 .lx-tagline-eyebrow {
@@ -465,7 +466,7 @@
   display: inline-block;
   margin-right: 0.26em;
   color: #ffffff;
-  opacity: 0.26;
+  opacity: 0.94;
   transition: opacity 500ms var(--lx-ease);
 }
 
@@ -473,8 +474,10 @@
   opacity: 1;
 }
 
+.lx-tagline-word.accent,
 .lx-tagline-word.accent.lit {
   color: var(--lx-accent);
+  opacity: 1;
 }
 
 /* Accessible Skip-to-Content Link (B10) */
