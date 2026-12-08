@@ -44,30 +44,37 @@ export const Topbar: React.FC<TopbarProps> = ({ onToggleSidebar }) => {
   const searchRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Poll live Admin Booking Requests & Refund Alerts every 45s
-  useEffect(() => {
-    let cancelled = false;
-    const fetchAlerts = async () => {
-      try {
-        const token = localStorage.getItem("token");
-        if (!token) return;
-        const { data } = await axios.get(`${API_BASE_URL}/api/admin/booking-requests`, {
+  // Poll live Admin Booking Requests, Refund Alerts & Checkout Payment Issues every 45s
+  const fetchAlerts = async () => {
+    try {
+      const token = localStorage.getItem("token") || localStorage.getItem("adminToken");
+      if (!token) return;
+      const [reqRes, issuesRes] = await Promise.all([
+        axios.get(`${API_BASE_URL}/api/admin/booking-requests`, {
           headers: { Authorization: `Bearer ${token}` },
-        });
-        if (!cancelled && data?.success) {
-          setNotifCounts(data.counts || {});
-          setRecentReqs((data.requests || []).slice(0, 5));
-        }
-      } catch {
-        // Ignore transient poll failure
+        }),
+        axios
+          .get(`${API_BASE_URL}/api/admin/payment-issues`, {
+            headers: { Authorization: `Bearer ${token}` },
+          })
+          .catch(() => null),
+      ]);
+      const counts = reqRes?.data?.success ? { ...(reqRes.data.counts || {}) } : {};
+      const issues = issuesRes?.data?.success ? issuesRes.data.issues || [] : [];
+      counts.paymentIssues = issues.filter((i: any) => i.status === "NeedsReview").length;
+      setNotifCounts(counts);
+      if (reqRes?.data?.success) {
+        setRecentReqs((reqRes.data.requests || []).slice(0, 5));
       }
-    };
+    } catch {
+      // Ignore transient poll failure
+    }
+  };
+
+  useEffect(() => {
     fetchAlerts();
     const timer = setInterval(fetchAlerts, 45000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
+    return () => clearInterval(timer);
   }, []);
 
   // Close dropdowns on outside click
@@ -524,15 +531,21 @@ export const Topbar: React.FC<TopbarProps> = ({ onToggleSidebar }) => {
             type="button"
             className="admin-topbar-icon-btn"
             aria-label="Notifications"
+            aria-expanded={notifOpen}
             title="Refunds, Cancellations & Reschedule Alerts"
-            onClick={() => setNotifOpen(!notifOpen)}
+            onClick={() => {
+              const next = !notifOpen;
+              setNotifOpen(next);
+              if (next) fetchAlerts();
+            }}
           >
             <Bell size={18} />
             {(notifCounts.unread > 0 ||
               notifCounts.pendingCancellations > 0 ||
               notifCounts.pendingReschedules > 0 ||
               notifCounts.pendingRefunds > 0 ||
-              notifCounts.failedNotifications > 0) && (
+              notifCounts.failedNotifications > 0 ||
+              notifCounts.paymentIssues > 0) && (
               <span className="admin-notification-badge" />
             )}
           </button>
@@ -544,13 +557,14 @@ export const Topbar: React.FC<TopbarProps> = ({ onToggleSidebar }) => {
                 top: "100%",
                 right: 0,
                 marginTop: "8px",
-                width: "300px",
+                width: "310px",
+                maxWidth: "calc(100vw - 24px)",
                 background: "#ffffff",
                 border: "1px solid #e2e8f0",
                 borderRadius: "12px",
                 boxShadow: "0 12px 24px rgba(0,0,0,0.12)",
                 padding: "12px",
-                zIndex: 70,
+                zIndex: 120,
               }}
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
@@ -567,13 +581,41 @@ export const Topbar: React.FC<TopbarProps> = ({ onToggleSidebar }) => {
                 </button>
               </div>
               <div style={{ fontSize: "12px", color: "#334155", display: "grid", gap: "4px", marginBottom: "8px" }}>
-                <div>Pending Cancellations: <strong>{notifCounts.pendingCancellations || 0}</strong></div>
-                <div>Pending Reschedules: <strong>{notifCounts.pendingReschedules || 0}</strong></div>
-                <div>Pending Refunds: <strong>{notifCounts.pendingRefunds || 0}</strong></div>
-                <div>Failed Alerts: <strong>{notifCounts.failedNotifications || 0}</strong></div>
+                {[
+                  { label: "Pending Cancellations", value: notifCounts.pendingCancellations || 0, to: "/admin/booking-requests" },
+                  { label: "Pending Reschedules", value: notifCounts.pendingReschedules || 0, to: "/admin/booking-requests" },
+                  { label: "Pending Refunds", value: notifCounts.pendingRefunds || 0, to: "/admin/booking-requests" },
+                  { label: "Failed Alerts", value: notifCounts.failedNotifications || 0, to: "/admin/booking-requests" },
+                  { label: "Payment Issues (Needs Review)", value: notifCounts.paymentIssues || 0, to: "/admin/payments" },
+                ].map((item) => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    onClick={() => {
+                      setNotifOpen(false);
+                      navigate(item.to);
+                    }}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      padding: "4px 6px",
+                      borderRadius: "6px",
+                      border: "none",
+                      background: item.value > 0 ? "#fef2f2" : "transparent",
+                      color: item.value > 0 ? "#991b1b" : "#334155",
+                      cursor: "pointer",
+                      fontSize: "12px",
+                      textAlign: "left",
+                    }}
+                  >
+                    <span>{item.label}</span>
+                    <strong>{item.value}</strong>
+                  </button>
+                ))}
               </div>
-              {recentReqs.length > 0 && (
-                <div style={{ borderTop: "1px solid #f1f5f9", paddingTop: "8px", display: "grid", gap: "6px" }}>
+              {recentReqs.length > 0 ? (
+                <div style={{ borderTop: "1px solid #f1f5f9", paddingTop: "8px", display: "grid", gap: "6px", maxHeight: "220px", overflowY: "auto" }}>
                   {recentReqs.map((r) => (
                     <button
                       key={r._id}
@@ -588,6 +630,10 @@ export const Topbar: React.FC<TopbarProps> = ({ onToggleSidebar }) => {
                       <div style={{ color: "#64748b" }}>{r.bookingCode} • {r.status}</div>
                     </button>
                   ))}
+                </div>
+              ) : (
+                <div style={{ borderTop: "1px solid #f1f5f9", paddingTop: "8px", fontSize: "12px", color: "#64748b", textAlign: "center" }}>
+                  All caught up — no pending alerts.
                 </div>
               )}
             </div>

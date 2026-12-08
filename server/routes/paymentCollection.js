@@ -5,6 +5,8 @@ const QRCode = require("qrcode");
 const Booking = require("../models/Booking");
 const PaymentRequest = require("../models/PaymentRequest");
 const PaymentEvent = require("../models/PaymentEvent");
+const PaymentIssue = require("../models/PaymentIssue");
+const { sendStaffAlertEmail } = require("../services/notificationOutboxService");
 const {
   getGatewayAdapter,
   isIciciGatewayConfigured,
@@ -592,6 +594,62 @@ module.exports = function paymentCollectionRoutes({ authMiddleware, adminMiddlew
     }
   });
 
+  // Admin: List checkout payment issues & failed/unreconciled payments
+  router.get("/api/admin/payment-issues", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const issues = await PaymentIssue.find().sort({ createdAt: -1 }).limit(100).lean();
+      return res.json({ success: true, issues });
+    } catch (err) {
+      return res.status(500).json({ success: false, message: err.message || "Failed to load payment issues" });
+    }
+  });
+
+  // Admin: Update status or issue Razorpay refund for a PaymentIssue
+  router.patch("/api/admin/payment-issues/:id/status", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const issue = await PaymentIssue.findById(req.params.id);
+      if (!issue) {
+        return res.status(404).json({ success: false, message: "Payment issue not found" });
+      }
+      const { status, issueRefund = false, note = "" } = req.body || {};
+
+      let refundData = null;
+      if (issueRefund) {
+        if (!issue.paymentId || !String(issue.paymentId).startsWith("pay_")) {
+          return res.status(400).json({
+            success: false,
+            message: "Cannot refund via Razorpay: valid pay_... payment ID is missing.",
+          });
+        }
+        const adapter = getGatewayAdapter("razorpay");
+        const client = adapter.getClient();
+        const amountPaise = Number(issue.details?.amount || 0);
+        refundData = await client.payments.refund(
+          issue.paymentId,
+          amountPaise > 0
+            ? { amount: amountPaise, notes: { orderId: issue.orderId, resolvedBy: req.user?.email || "Admin" } }
+            : { notes: { orderId: issue.orderId, resolvedBy: req.user?.email || "Admin" } }
+        );
+        issue.status = "Refunded";
+      } else if (["NeedsReview", "Resolved", "Refunded"].includes(status)) {
+        issue.status = status;
+      }
+
+      issue.details = {
+        ...(issue.details || {}),
+        ...(refundData ? { refundId: refundData.id, refundStatus: refundData.status } : {}),
+        ...(note ? { adminNote: note } : {}),
+        updatedBy: req.user?.email || "Admin",
+        updatedAt: new Date().toISOString(),
+      };
+      await issue.save();
+      return res.json({ success: true, issue, refund: refundData });
+    } catch (err) {
+      const msg = err?.error?.description || err?.message || "Failed to update payment issue";
+      return res.status(err?.statusCode || 400).json({ success: false, message: msg });
+    }
+  });
+
   // Razorpay Webhook Endpoint (Payment Links, Captured Payments & Refund Settlements)
   router.post("/api/webhooks/payments/razorpay", async (req, res) => {
     try {
@@ -599,9 +657,10 @@ module.exports = function paymentCollectionRoutes({ authMiddleware, adminMiddlew
       const { payload } = await adapter.verifyWebhookSignature(req);
       const eventName = String(payload?.event || "").trim();
 
-      if (eventName === "payment_link.paid" || eventName === "payment.captured") {
+      if (eventName === "payment_link.paid" || eventName === "payment.captured" || eventName === "order.paid") {
         const plEntity = payload?.payload?.payment_link?.entity || {};
         const payEntity = payload?.payload?.payment?.entity || {};
+        const orderEntity = payload?.payload?.order?.entity || {};
         const requestCode =
           plEntity.reference_id ||
           payEntity.notes?.requestCode ||
@@ -625,6 +684,106 @@ module.exports = function paymentCollectionRoutes({ authMiddleware, adminMiddlew
             rawPayload: payload,
           });
           return res.json({ success: true, ...result });
+        }
+
+        // Regular website checkout payment captured without a PaymentLink requestCode:
+        // Ensure a Confirmed & Paid Booking exists; otherwise record a PaymentIssue for Admin!
+        const rzpPaymentId = String(payEntity.id || "").trim();
+        const rzpOrderId = String(payEntity.order_id || orderEntity.id || rzpPaymentId).trim();
+        if (rzpOrderId || rzpPaymentId) {
+          const existingBooking = await Booking.findOne({
+            $or: [
+              ...(rzpPaymentId ? [{ paymentId: rzpPaymentId }] : []),
+              ...(rzpOrderId ? [{ orderId: rzpOrderId }] : []),
+            ],
+          }).lean();
+
+          if (!existingBooking || existingBooking.status !== "Confirmed" || existingBooking.paymentStatus !== "Paid") {
+            await PaymentIssue.findOneAndUpdate(
+              { orderId: rzpOrderId || rzpPaymentId },
+              {
+                $setOnInsert: {
+                  orderId: rzpOrderId || rzpPaymentId,
+                  paymentId: rzpPaymentId || rzpOrderId,
+                  reason: existingBooking
+                    ? `Payment captured on Razorpay while booking is ${existingBooking.status}/${existingBooking.paymentStatus}`
+                    : "Payment captured on Razorpay without a confirmed booking",
+                  status: "NeedsReview",
+                  details: {
+                    amount: Number(payEntity.amount || orderEntity.amount || 0),
+                    currency: payEntity.currency || "INR",
+                    email: payEntity.email || "",
+                    contact: payEntity.contact || "",
+                    method: payEntity.method || "",
+                    rrn: payEntity.acquirer_data?.rrn || payEntity.acquirer_data?.upi_transaction_id || "",
+                    notes: payEntity.notes || orderEntity.notes || {},
+                    bookingId: existingBooking ? String(existingBooking._id) : null,
+                    bookingCode: existingBooking?.bookingCode || "",
+                    source: `webhook:${eventName}`,
+                  },
+                },
+              },
+              { upsert: true, new: true }
+            );
+            sendStaffAlertEmail?.({
+              subject: `[Traviska Alert] Unreconciled Razorpay Payment ${rzpPaymentId || rzpOrderId}`,
+              text: `Razorpay captured ₹${(Number(payEntity.amount || 0) / 100).toFixed(2)} (${rzpPaymentId}) for ${payEntity.email || payEntity.contact || "customer"}, but no confirmed booking was found. Review in Admin -> Payments.`,
+            }).catch(() => {});
+          }
+        }
+      }
+
+      if (eventName === "payment.failed") {
+        const plEntity = payload?.payload?.payment_link?.entity || {};
+        const payEntity = payload?.payload?.payment?.entity || {};
+        const requestCode =
+          plEntity.reference_id ||
+          payEntity.notes?.requestCode ||
+          plEntity.notes?.requestCode ||
+          "";
+
+        if (requestCode) {
+          await processVerifiedPaymentCallback({
+            provider: "razorpay",
+            eventId: `${eventName}:${payEntity.id || Date.now()}`,
+            requestCode,
+            providerRequestId: plEntity.id || "",
+            providerPaymentId: payEntity.id || "",
+            providerOrderId: payEntity.order_id || "",
+            amountPaise: Number(payEntity.amount || 0),
+            status: "failed",
+            paymentMethod: payEntity.method || "Razorpay",
+            settlementStatus: "Failed",
+            verified: true,
+            rawPayload: payload,
+          });
+        } else if (payEntity.id || payEntity.order_id) {
+          const rzpOrderId = String(payEntity.order_id || payEntity.id).trim();
+          const rzpPaymentId = String(payEntity.id || rzpOrderId).trim();
+          await PaymentIssue.findOneAndUpdate(
+            { orderId: rzpOrderId },
+            {
+              $setOnInsert: {
+                orderId: rzpOrderId,
+                paymentId: rzpPaymentId,
+                reason: payEntity.error_description || payEntity.error_reason || "Razorpay payment failed",
+                status: "NeedsReview",
+                details: {
+                  amount: Number(payEntity.amount || 0),
+                  currency: payEntity.currency || "INR",
+                  email: payEntity.email || "",
+                  contact: payEntity.contact || "",
+                  method: payEntity.method || "",
+                  errorCode: payEntity.error_code || "",
+                  errorSource: payEntity.error_source || "",
+                  errorStep: payEntity.error_step || "",
+                  notes: payEntity.notes || {},
+                  source: "webhook:payment.failed",
+                },
+              },
+            },
+            { upsert: true, new: true }
+          );
         }
       }
 

@@ -742,16 +742,49 @@ function TripDetails() {
                 <div className="tab-pane">
                   {trip.itinerary?.trim() ? (
                     <div className="trip-itinerary-timeline">
-                      {trip.itinerary
-                        .split("\n")
-                        .map((line: string) => line.trim())
-                        .filter(Boolean)
-                        .map((line: string, idx: number) => (
+                      {(() => {
+                        const rawLines = trip.itinerary.split("\n").map((l: string) => l.trim());
+                        const hasDayHeaders = rawLines.some((l: string) => /^day\s*\d+/i.test(l));
+                        const entries: Array<{ title: string; details: string[] }> = [];
+
+                        if (hasDayHeaders) {
+                          for (const line of rawLines) {
+                            if (!line) continue;
+                            if (/^day\s*\d+/i.test(line)) {
+                              entries.push({ title: line, details: [] });
+                            } else if (entries.length > 0) {
+                              entries[entries.length - 1].details.push(line);
+                            } else {
+                              entries.push({ title: line, details: [] });
+                            }
+                          }
+                        } else {
+                          const blocks = trip.itinerary
+                            .split(/\n\s*\n/)
+                            .map((b: string) => b.trim())
+                            .filter(Boolean);
+                          for (const block of blocks) {
+                            const lines = block.split("\n").map((l: string) => l.trim()).filter(Boolean);
+                            entries.push({ title: lines[0] || "", details: lines.slice(1) });
+                          }
+                        }
+
+                        return entries.map((entry, idx) => (
                           <div key={idx} className="trip-timeline-item">
                             <div className="trip-timeline-dot">{idx + 1}</div>
-                            <div className="trip-timeline-body">{line}</div>
+                            <div className="trip-timeline-body">
+                              <div style={{ fontWeight: 700, color: "#0e3820", marginBottom: entry.details.length ? "4px" : 0 }}>
+                                {entry.title}
+                              </div>
+                              {entry.details.map((d, dIdx) => (
+                                <div key={dIdx} style={{ color: "#334155", lineHeight: 1.55 }}>
+                                  {d}
+                                </div>
+                              ))}
+                            </div>
                           </div>
-                        ))}
+                        ));
+                      })()}
                     </div>
                   ) : (
                     <p>Detailed day-by-day itinerary will be shared upon booking confirmation.</p>

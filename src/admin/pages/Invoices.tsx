@@ -8,7 +8,6 @@ import {
   MessageSquare,
   Search,
   RefreshCw,
-  RotateCcw,
 } from "lucide-react";
 import { API_BASE_URL } from "../../api";
 import { Modal } from "../ui/Modal";
@@ -129,13 +128,6 @@ export default function InvoicesPage() {
   const [detailsModal, setDetailsModal] = useState<{
     invoice: InvoiceRecord;
     paymentEvents: any[];
-  } | null>(null);
-  const [refundModal, setRefundModal] = useState<{
-    invoice: InvoiceRecord;
-    amount: string;
-    reason: string;
-    submitting: boolean;
-    error: string;
   } | null>(null);
   const [statusBanner, setStatusBanner] = useState<{
     type: "success" | "error";
@@ -292,52 +284,6 @@ export default function InvoicesPage() {
       }
     } catch (err: any) {
       alert(err.response?.data?.message || "Failed to prepare WhatsApp notification.");
-    }
-  };
-
-  const handleRecordRefund = (invoice: InvoiceRecord) => {
-    const maxRupees = invoice.pricing.netPaidPaise / 100;
-    setRefundModal({
-      invoice,
-      amount: String(maxRupees),
-      reason: "Customer requested refund",
-      submitting: false,
-      error: "",
-    });
-  };
-
-  const submitRefundModal = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!refundModal) return;
-    const numericAmount = Number(refundModal.amount);
-    const maxRupees = refundModal.invoice.pricing.netPaidPaise / 100;
-
-    if (!Number.isFinite(numericAmount) || numericAmount <= 0 || numericAmount > maxRupees) {
-      setRefundModal({
-        ...refundModal,
-        error: `Please enter a valid refund amount between ₹1 and ₹${maxRupees.toLocaleString("en-IN")}.`,
-      });
-      return;
-    }
-
-    try {
-      setRefundModal({ ...refundModal, submitting: true, error: "" });
-      const res = await axios.post(
-        `${API_BASE_URL}/api/admin/invoices/${refundModal.invoice._id}/refund`,
-        { refundAmount: numericAmount, reason: refundModal.reason.trim() },
-        { headers: authHeaders() }
-      );
-      if (res.data.success) {
-        setStatusBanner({ type: "success", text: res.data.message });
-        setRefundModal(null);
-        fetchInvoices();
-      }
-    } catch (err: any) {
-      setRefundModal({
-        ...refundModal,
-        submitting: false,
-        error: err.response?.data?.message || "Failed to initiate refund.",
-      });
     }
   };
 
@@ -689,17 +635,6 @@ export default function InvoicesPage() {
                             <MessageSquare size={13} />
                             <span>WhatsApp</span>
                           </button>
-                          {inv.pricing?.netPaidPaise > 0 && (
-                            <button
-                              type="button"
-                              title="Initiate Refund (sends Refund Initiated email)"
-                              onClick={() => handleRecordRefund(inv)}
-                              className="inv-desktop-action-btn danger"
-                            >
-                              <RotateCcw size={13} />
-                              <span>Refund</span>
-                            </button>
-                          )}
                         </div>
                       </td>
                     </tr>
@@ -796,12 +731,6 @@ export default function InvoicesPage() {
                       <MessageSquare size={13} />
                       <span>WhatsApp</span>
                     </button>
-                    {inv.pricing?.netPaidPaise > 0 && (
-                      <button type="button" className="inv-mobile-action-btn danger" onClick={() => handleRecordRefund(inv)}>
-                        <RotateCcw size={13} />
-                        <span>Refund</span>
-                      </button>
-                    )}
                   </div>
                 </div>
               ))
@@ -922,145 +851,6 @@ export default function InvoicesPage() {
               </pre>
             </div>
           </div>
-        </Modal>
-      )}
-      {/* Refund Confirmation Modal */}
-      {refundModal && (
-        <Modal
-          isOpen={Boolean(refundModal)}
-          onClose={() => !refundModal.submitting && setRefundModal(null)}
-          title={`Confirm Refund Initiation — ${refundModal.invoice.invoiceNumber}`}
-        >
-          <form onSubmit={submitRefundModal} style={{ display: "grid", gap: "14px", fontSize: "13px" }}>
-            <div
-              style={{
-                background: "#f8fafc",
-                border: "1px solid #e2e8f0",
-                borderRadius: "8px",
-                padding: "12px",
-                display: "grid",
-                gap: "4px",
-              }}
-            >
-              <div>
-                <strong>Customer:</strong> {refundModal.invoice.customerSnapshot?.name} (
-                {refundModal.invoice.customerSnapshot?.email})
-              </div>
-              <div>
-                <strong>Trip:</strong> {refundModal.invoice.tripSnapshot?.title} •{" "}
-                <strong>Booking ID:</strong> {refundModal.invoice.bookingCode}
-              </div>
-              <div>
-                <strong>Refundable Balance:</strong>{" "}
-                <span style={{ color: "#166534", fontWeight: 700 }}>
-                  {formatINR(refundModal.invoice.pricing.netPaidPaise)}
-                </span>
-              </div>
-            </div>
-
-            <div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "5px" }}>
-                <label style={{ fontWeight: 700, fontSize: "12.5px" }}>Refund Amount (INR) *</label>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setRefundModal({
-                      ...refundModal,
-                      amount: String(refundModal.invoice.pricing.netPaidPaise / 100),
-                      error: "",
-                    })
-                  }
-                  style={{
-                    background: "transparent",
-                    border: "none",
-                    color: "#0e3820",
-                    fontSize: "12px",
-                    fontWeight: 700,
-                    cursor: "pointer",
-                    textDecoration: "underline",
-                  }}
-                >
-                  Use Full Refund ({formatINR(refundModal.invoice.pricing.netPaidPaise)})
-                </button>
-              </div>
-              <input
-                type="number"
-                step="0.01"
-                min="1"
-                max={refundModal.invoice.pricing.netPaidPaise / 100}
-                required
-                value={refundModal.amount}
-                onChange={(e) => setRefundModal({ ...refundModal, amount: e.target.value, error: "" })}
-                style={{ width: "100%", padding: "9px 12px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
-              />
-            </div>
-
-            <div>
-              <label style={{ display: "block", fontWeight: 700, fontSize: "12.5px", marginBottom: "5px" }}>
-                Refund / Cancellation Reason
-              </label>
-              <input
-                type="text"
-                value={refundModal.reason}
-                onChange={(e) => setRefundModal({ ...refundModal, reason: e.target.value })}
-                placeholder="Customer requested cancellation"
-                style={{ width: "100%", padding: "9px 12px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
-              />
-            </div>
-
-            <div
-              style={{
-                background: "#fffbeb",
-                border: "1px solid #fde68a",
-                borderRadius: "8px",
-                padding: "10px 12px",
-                fontSize: "12px",
-                color: "#92400e",
-              }}
-            >
-              Confirming this will set the refund status to <strong>Initiated</strong> and immediately send the{" "}
-              <strong>Refund Initiated</strong> email and WhatsApp notification (the updated adjustment PDF is sent once the refund is credited).
-            </div>
-
-            {refundModal.error && (
-              <div style={{ color: "#b91c1c", fontWeight: 600, fontSize: "12.5px" }}>
-                {refundModal.error}
-              </div>
-            )}
-
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "4px" }}>
-              <button
-                type="button"
-                disabled={refundModal.submitting}
-                onClick={() => setRefundModal(null)}
-                style={{
-                  padding: "9px 16px",
-                  borderRadius: "8px",
-                  border: "1px solid #cbd5e1",
-                  background: "#ffffff",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={refundModal.submitting}
-                style={{
-                  padding: "9px 16px",
-                  borderRadius: "8px",
-                  border: "none",
-                  background: "#b91c1c",
-                  color: "#ffffff",
-                  fontWeight: 700,
-                  cursor: "pointer",
-                }}
-              >
-                {refundModal.submitting ? "Initiating & Sending Mail..." : "Confirm & Initiate Refund"}
-              </button>
-            </div>
-          </form>
         </Modal>
       )}
     </div>

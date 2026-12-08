@@ -81,6 +81,7 @@ export default function PaymentsPage() {
   const [detailData, setDetailData] = useState<any>(null);
   const [busyId, setBusyId] = useState("");
   const [partialBookings, setPartialBookings] = useState<any[]>([]);
+  const [paymentIssues, setPaymentIssues] = useState<any[]>([]);
   const [collectModalBooking, setCollectModalBooking] = useState<any | null>(null);
   const [collectMode, setCollectMode] = useState<"Cash" | "UPI">("Cash");
   const [collectNote, setCollectNote] = useState("");
@@ -114,11 +115,19 @@ export default function PaymentsPage() {
       setRequests(res.data.requests || []);
       setPreviewAllowed(Boolean(res.data.previewAllowed));
       try {
-        const partialRes = await axios.get(`${API_BASE_URL}/api/admin/bookings/partially-paid`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
+        const [partialRes, issuesRes] = await Promise.all([
+          axios.get(`${API_BASE_URL}/api/admin/bookings/partially-paid`, {
+            headers: { Authorization: `Bearer ${token}` },
+          }),
+          axios.get(`${API_BASE_URL}/api/admin/payment-issues`, {
+            headers: { Authorization: `Bearer ${token}` },
+          }),
+        ]);
         if (partialRes.data?.success) {
           setPartialBookings(partialRes.data.bookings || []);
+        }
+        if (issuesRes.data?.success) {
+          setPaymentIssues(issuesRes.data.issues || []);
         }
       } catch {}
     } catch (err) {
@@ -133,6 +142,33 @@ export default function PaymentsPage() {
     const timer = setInterval(fetchRequests, 15000);
     return () => clearInterval(timer);
   }, [fetchRequests]);
+
+  const handleResolveIssue = async (issue: any, opts: { status?: string; issueRefund?: boolean }) => {
+    if (opts.issueRefund && !window.confirm(`Issue full Razorpay refund for ${issue.paymentId}?`)) {
+      return;
+    }
+    setBusyId(issue._id);
+    try {
+      const token = localStorage.getItem("token") || localStorage.getItem("adminToken");
+      const res = await axios.patch(
+        `${API_BASE_URL}/api/admin/payment-issues/${issue._id}/status`,
+        opts,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (res.data?.success) {
+        alert(
+          opts.issueRefund
+            ? `Razorpay refund initiated (${res.data.refund?.id || "success"})`
+            : "Payment issue updated."
+        );
+        fetchRequests();
+      }
+    } catch (err: any) {
+      alert(err.response?.data?.message || "Failed to update payment issue");
+    } finally {
+      setBusyId("");
+    }
+  };
 
   const handleSendPartialLink = async (booking: any) => {
     const due =
@@ -305,6 +341,105 @@ export default function PaymentsPage() {
                       <span>Mark Collected</span>
                     </button>
                   </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Checkout Payment Issues & Failed / Unreconciled Razorpay Payments */}
+      {paymentIssues.length > 0 && (
+        <div
+          style={{
+            background: "#fff",
+            border: "1px solid #fecaca",
+            borderRadius: "12px",
+            padding: "14px 16px",
+            marginBottom: "16px",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "10px", gap: "10px", flexWrap: "wrap" }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: "15px", color: "#991b1b" }}>
+                Checkout Payment Issues &amp; Unreconciled Razorpay Payments ({paymentIssues.filter((i: any) => i.status === "NeedsReview").length} Needs Review)
+              </h3>
+              <p style={{ margin: "2px 0 0", fontSize: "12.5px", color: "#64748b" }}>
+                Payments where Razorpay debited/received money or failed during checkout before a confirmed booking could be saved.
+              </p>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+            {paymentIssues.map((issue: any) => {
+              const amountRupees = issue.details?.amount ? Number(issue.details.amount) / 100 : null;
+              return (
+                <div
+                  key={issue._id}
+                  style={{
+                    background: issue.status === "NeedsReview" ? "#fef2f2" : "#f8fafc",
+                    border: `1px solid ${issue.status === "NeedsReview" ? "#fecaca" : "#e2e8f0"}`,
+                    borderRadius: "10px",
+                    padding: "10px 12px",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: "10px",
+                  }}
+                >
+                  <div style={{ fontSize: "12.5px", color: "#0f172a" }}>
+                    <div style={{ fontWeight: 700, display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                      <span>{issue.paymentId}</span>
+                      <span style={{ color: "#64748b", fontWeight: 500 }}>Order: {issue.orderId}</span>
+                      {amountRupees !== null && (
+                        <span style={{ color: "#991b1b" }}>₹{amountRupees.toLocaleString("en-IN")}</span>
+                      )}
+                      <span
+                        style={{
+                          fontSize: "11px",
+                          padding: "2px 8px",
+                          borderRadius: "999px",
+                          background: issue.status === "NeedsReview" ? "#fee2e2" : "#dcfce7",
+                          color: issue.status === "NeedsReview" ? "#991b1b" : "#166534",
+                          fontWeight: 700,
+                        }}
+                      >
+                        {issue.status}
+                      </span>
+                    </div>
+                    <div style={{ color: "#991b1b", marginTop: "3px", fontWeight: 600 }}>{issue.reason}</div>
+                    <div style={{ color: "#475569", marginTop: "2px", fontSize: "12px" }}>
+                      {issue.details?.email ? `Email: ${issue.details.email} • ` : ""}
+                      {issue.details?.contact ? `Phone: ${issue.details.contact} • ` : ""}
+                      {issue.details?.method ? `Method: ${issue.details.method} • ` : ""}
+                      {issue.createdAt ? new Date(issue.createdAt).toLocaleString("en-IN") : ""}
+                    </div>
+                  </div>
+                  {issue.status === "NeedsReview" && (
+                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                      {String(issue.paymentId || "").startsWith("pay_") && (
+                        <button
+                          type="button"
+                          className="admin-btn admin-btn-secondary"
+                          disabled={busyId === issue._id}
+                          onClick={() => handleResolveIssue(issue, { issueRefund: true })}
+                        >
+                          <RefreshCw size={13} />
+                          <span>Refund via Razorpay</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="admin-btn admin-btn-primary"
+                        disabled={busyId === issue._id}
+                        onClick={() => handleResolveIssue(issue, { status: "Resolved" })}
+                      >
+                        <Check size={13} />
+                        <span>Mark Resolved</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}

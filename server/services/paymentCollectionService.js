@@ -454,6 +454,13 @@ async function markPaymentRequestExpired(paymentRequest, actor = "System", notif
   if (!paymentRequest || paymentRequest.requestStatus !== "Pending") {
     return paymentRequest;
   }
+
+  if (paymentRequest.provider === "razorpay" && paymentRequest.providerRequestId && !paymentRequest.isPreviewMode) {
+    await getGatewayAdapter("razorpay").cancelPaymentRequest({
+      providerRequestId: paymentRequest.providerRequestId,
+    });
+  }
+
   paymentRequest.requestStatus = "Expired";
   paymentRequest.expiredAt = new Date();
   paymentRequest.auditHistory.push({

@@ -1210,7 +1210,7 @@ function Booking() {
                               return (
                                 <option key={s._id} value={s._id} disabled={slotRem !== null && slotRem <= 0}>
                                   {formatDateDropdown(s.date)}
-                                  {slotRem !== null ? (slotRem > 0 ? ` (${slotRem} seats left)` : " (Sold Out)") : ""}
+                                  {slotRem !== null ? (slotRem > 0 ? " (Few seats available)" : " (Sold Out)") : ""}
                                 </option>
                               );
                             })
@@ -1258,7 +1258,7 @@ function Booking() {
                       {remainingSeats !== null && (
                         <div style={{ fontSize: "11.5px", color: remainingSeats <= 5 ? "#b45309" : "#15803d", marginTop: "4px", fontWeight: 600 }}>
                           {remainingSeats > 0
-                            ? `${remainingSeats} seat(s) available on this departure`
+                            ? "Few seats available"
                             : "Sold out on this departure"}
                         </div>
                       )}

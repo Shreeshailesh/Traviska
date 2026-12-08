@@ -49,16 +49,13 @@ function formatISTDate(d) {
 }
 
 function getPaidRupees(booking, invoice) {
-  if (invoice?.pricing?.netPaidPaise !== undefined) {
-    return Math.round(Number(invoice.pricing.netPaidPaise) / 100);
-  }
-  if (booking?.paymentStatus === "Paid") {
-    return Math.round(Number(booking.total || 0));
-  }
-  if (Number(booking?.paidAmount || 0) > 0) {
-    return Math.round(Number(booking.paidAmount || 0));
-  }
-  return 0;
+  const invPaise = Number(invoice?.pricing?.netPaidPaise || 0);
+  const bookingPaidPaise =
+    booking?.paymentStatus === "Paid"
+      ? Math.round(Number(booking?.total || 0) * 100)
+      : Math.round(Number(booking?.paidAmount || 0) * 100);
+  const effectivePaise = Math.max(invPaise, bookingPaidPaise);
+  return effectivePaise > 0 ? Math.round(effectivePaise / 100) : 0;
 }
 
 module.exports = function cancellationRescheduleRoutes({ authMiddleware, adminMiddleware }) {
@@ -1290,7 +1287,7 @@ module.exports = function cancellationRescheduleRoutes({ authMiddleware, adminMi
       if (existingReq.requestType !== "ManualRefundAction") {
         return res.status(400).json({ success: false, message: "Request is not a refund approval task." });
       }
-      if (existingReq.refundState !== "Pending Admin Approval") {
+      if (!["Pending Admin Approval", "Failed — Requires Action"].includes(existingReq.refundState)) {
         return res.status(409).json({
           success: false,
           duplicatePrevented: true,
@@ -1299,9 +1296,9 @@ module.exports = function cancellationRescheduleRoutes({ authMiddleware, adminMi
         });
       }
 
-      // Atomic lock: only ONE Admin request can transition Pending Admin Approval -> Initiation In Progress
+      // Atomic lock: only ONE Admin request can transition Pending Admin Approval (or Failed retry) -> Initiation In Progress
       const lockedReq = await BookingRequest.findOneAndUpdate(
-        { _id: req.params.id, refundState: "Pending Admin Approval" },
+        { _id: req.params.id, refundState: { $in: ["Pending Admin Approval", "Failed — Requires Action"] } },
         {
           $set: {
             refundState: "Initiation In Progress",
@@ -1423,7 +1420,11 @@ module.exports = function cancellationRescheduleRoutes({ authMiddleware, adminMi
         refundAmountPaise: refundPaise,
       });
 
-      const activeProvider = (process.env.PAYMENT_GATEWAY_PROVIDER || "").trim();
+      const { isRazorpayGatewayConfigured } = require("../services/paymentGatewayAdapter");
+      const activeProvider = (
+        process.env.PAYMENT_GATEWAY_PROVIDER ||
+        (isRazorpayGatewayConfigured() ? "razorpay" : "")
+      ).trim();
       const hasLiveGateway = Boolean(activeProvider && activeProvider !== "simulator");
 
       if (hasLiveGateway) {

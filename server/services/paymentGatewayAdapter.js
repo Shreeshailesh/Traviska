@@ -75,6 +75,10 @@ class BasePaymentGatewayAdapter {
   async processRefundEvent(params) {
     return this.initiateRefund(params);
   }
+
+  async cancelPaymentRequest() {
+    return { cancelled: false };
+  }
 }
 
 /**
@@ -437,6 +441,24 @@ class RazorpayGatewayAdapter extends BasePaymentGatewayAdapter {
     return this.createPaymentRequest(params);
   }
 
+  async cancelPaymentRequest({ providerRequestId }) {
+    if (!providerRequestId) return { cancelled: false };
+    const client = this.getClient();
+    try {
+      const pl = await client.paymentLink.cancel(providerRequestId);
+      return { cancelled: true, status: pl?.status || "cancelled" };
+    } catch (err) {
+      const desc = String(err?.error?.description || err?.message || "");
+      // If already expired or cancelled on Razorpay, allow local expiry to proceed
+      if (/already\s+(expired|cancelled)/i.test(desc)) {
+        return { cancelled: true, status: "already_expired_or_cancelled" };
+      }
+      const wrapped = new Error(desc || "Failed to cancel Razorpay payment link");
+      wrapped.statusCode = err?.statusCode || 400;
+      throw wrapped;
+    }
+  }
+
   async reconcilePayment({ providerRequestId }) {
     const client = this.getClient();
     if (!providerRequestId) {
@@ -444,7 +466,12 @@ class RazorpayGatewayAdapter extends BasePaymentGatewayAdapter {
     }
     const pl = await client.paymentLink.fetch(providerRequestId);
     return {
-      status: pl.status === "paid" ? "Succeeded" : pl.status === "expired" ? "Expired" : "Pending",
+      status:
+        pl.status === "paid"
+          ? "Succeeded"
+          : pl.status === "expired" || pl.status === "cancelled"
+            ? "Expired"
+            : "Pending",
       amountPaidPaise: Number(pl.amount_paid || 0),
       raw: pl,
     };
@@ -452,22 +479,70 @@ class RazorpayGatewayAdapter extends BasePaymentGatewayAdapter {
 
   async initiateRefund({ bookingId, amountPaise, allocations }) {
     const client = this.getClient();
+    const validAllocations = Array.isArray(allocations)
+      ? allocations.filter((a) => String(a?.providerPaymentId || "").trim().startsWith("pay_") && Number(a?.amountPaise || 0) > 0)
+      : [];
+
+    if (validAllocations.length > 0) {
+      const refunds = [];
+      let totalRefundedPaise = 0;
+      for (const alloc of validAllocations) {
+        const pid = String(alloc.providerPaymentId).trim();
+        const partPaise = Number(alloc.amountPaise);
+        try {
+          const rf = await client.payments.refund(pid, {
+            amount: partPaise,
+            speed: "normal",
+            notes: { bookingId: String(bookingId || "") },
+          });
+          refunds.push(rf);
+          totalRefundedPaise += Number(rf.amount || partPaise);
+        } catch (err) {
+          const msg = err?.error?.description || err?.message || "Razorpay refund failed";
+          const wrapped = new Error(msg);
+          wrapped.statusCode = err?.statusCode || 400;
+          throw wrapped;
+        }
+      }
+      const primary = refunds[0] || {};
+      return {
+        eventId: primary.id || "",
+        provider: "razorpay",
+        eventType: "RefundInitiated",
+        status: "Initiated",
+        amountPaise: totalRefundedPaise || Number(amountPaise),
+        providerPaymentId: String(validAllocations[0].providerPaymentId).trim(),
+        providerRefundId: refunds.map((r) => r.id).filter(Boolean).join(", "),
+        rawPayload: refunds.length === 1 ? primary : refunds,
+      };
+    }
+
     let paymentId = String(allocations?.[0]?.providerPaymentId || "").trim();
 
     if (!paymentId && bookingId) {
       const PaymentEvent = require("../models/PaymentEvent");
+      const PaymentRequest = require("../models/PaymentRequest");
       const Booking = require("../models/Booking");
       const evt = await PaymentEvent.findOne({
         bookingId,
-        status: "Succeeded",
+        status: { $in: ["succeeded", "Succeeded"] },
         providerPaymentId: { $regex: /^pay_/ },
       }).sort({ createdAt: -1 });
       if (evt?.providerPaymentId) {
         paymentId = evt.providerPaymentId;
       } else {
-        const bk = await Booking.findById(bookingId).select("paymentId");
-        if (bk?.paymentId && String(bk.paymentId).startsWith("pay_")) {
-          paymentId = String(bk.paymentId);
+        const pr = await PaymentRequest.findOne({
+          bookingId,
+          transactionStatus: "Succeeded",
+          providerPaymentId: { $regex: /^pay_/ },
+        }).sort({ createdAt: -1 });
+        if (pr?.providerPaymentId) {
+          paymentId = pr.providerPaymentId;
+        } else {
+          const bk = await Booking.findById(bookingId).select("paymentId");
+          if (bk?.paymentId && String(bk.paymentId).startsWith("pay_")) {
+            paymentId = String(bk.paymentId);
+          }
         }
       }
     }
@@ -480,22 +555,29 @@ class RazorpayGatewayAdapter extends BasePaymentGatewayAdapter {
       throw err;
     }
 
-    const refund = await client.payments.refund(paymentId, {
-      amount: Number(amountPaise),
-      speed: "normal",
-      notes: { bookingId: String(bookingId || "") },
-    });
+    try {
+      const refund = await client.payments.refund(paymentId, {
+        amount: Number(amountPaise),
+        speed: "normal",
+        notes: { bookingId: String(bookingId || "") },
+      });
 
-    return {
-      eventId: refund.id,
-      provider: "razorpay",
-      eventType: "RefundInitiated",
-      status: "Initiated",
-      amountPaise: Number(refund.amount || amountPaise),
-      providerPaymentId: paymentId,
-      providerRefundId: refund.id,
-      rawPayload: refund,
-    };
+      return {
+        eventId: refund.id,
+        provider: "razorpay",
+        eventType: "RefundInitiated",
+        status: "Initiated",
+        amountPaise: Number(refund.amount || amountPaise),
+        providerPaymentId: paymentId,
+        providerRefundId: refund.id,
+        rawPayload: refund,
+      };
+    } catch (err) {
+      const msg = err?.error?.description || err?.message || "Razorpay refund failed";
+      const wrapped = new Error(msg);
+      wrapped.statusCode = err?.statusCode || 400;
+      throw wrapped;
+    }
   }
 
   async verifyWebhookSignature(req) {
