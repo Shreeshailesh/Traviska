@@ -88,6 +88,68 @@ interface HeroCouponOffer {
 function Home() {
   const { trips, loading, error, retry } = useTrips();
   const [activeHowStep, setActiveHowStep] = useState<1 | 2 | 3>(1);
+  const howStepRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const [howLitSteps, setHowLitSteps] = useState<boolean[]>([false, false, false]);
+
+  useEffect(() => {
+    let rafId: number | null = null;
+    const checkHowSteps = () => {
+      rafId = null;
+      const vh = Math.min(
+        window.innerHeight || 800,
+        document.documentElement?.clientHeight || 800
+      );
+      const els = howStepRefs.current;
+      setHowLitSteps((prev) => {
+        const next = [false, false, false];
+        els.forEach((el, idx) => {
+          if (!el) return;
+          const rect = el.getBoundingClientRect();
+          next[idx] = rect.top <= vh * 0.85;
+        });
+        if (next[0] === prev[0] && next[1] === prev[1] && next[2] === prev[2]) {
+          return prev;
+        }
+        return next;
+      });
+    };
+
+    const onScroll = () => {
+      if (rafId === null) {
+        rafId = requestAnimationFrame(checkHowSteps);
+      }
+    };
+
+    checkHowSteps();
+    const timer = window.setTimeout(checkHowSteps, 200);
+    const rootEl = document.getElementById("root");
+    window.addEventListener("scroll", onScroll, { passive: true });
+    document.addEventListener("scroll", onScroll, true);
+    rootEl?.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("touchmove", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
+
+    let observer: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== "undefined") {
+      observer = new IntersectionObserver(onScroll, {
+        threshold: [0, 0.25, 0.5, 0.75, 1],
+      });
+      howStepRefs.current.forEach((el) => {
+        if (el) observer?.observe(el);
+      });
+    }
+
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      window.clearTimeout(timer);
+      window.removeEventListener("scroll", onScroll);
+      document.removeEventListener("scroll", onScroll, true);
+      rootEl?.removeEventListener("scroll", onScroll);
+      window.removeEventListener("touchmove", onScroll);
+      window.removeEventListener("resize", onScroll);
+      observer?.disconnect();
+    };
+  }, []);
   const [previewBatchIdx, setPreviewBatchIdx] = useState(0);
   const [previewPickupIdx, setPreviewPickupIdx] = useState(0);
   const { openPolicyModal } = usePolicyModal();
@@ -318,12 +380,16 @@ function Home() {
 
           <h1 className="lx-hero-stagger-2">
             Stories Worth{" "}
-            <span className="hero-highlight">Living.</span>
+            <span className="hero-highlight">Living</span>
           </h1>
 
           <p className="description lx-hero-stagger-3">
-            Weekend getaways, road trips, backpacking adventures, and unforgettable experiences
-            with like-minded travellers.
+            <span className="description-categories">
+              Weekend getaways &middot; Road trips &middot; Backpacking adventures
+            </span>
+            <span className="description-sub">
+              Unforgettable experiences with like-minded travellers.
+            </span>
           </p>
 
           <Link to="/trips" className="lx-hero-stagger-4" style={{ display: "inline-block" }}>
@@ -352,21 +418,21 @@ function Home() {
           {
             id: "",
             title: "Highland Trail",
-            badge: "HIGHLAND TRAIL • 3 DAYS",
+            badge: "Highland Trail",
             image:
               "https://images.unsplash.com/photo-1501555088652-021faa106b9b?w=700&auto=format&fit=crop&q=80",
           },
           {
             id: "",
             title: "Campfire Escape",
-            badge: "CAMPFIRE ESCAPE • FEW SEATS LEFT",
+            badge: "Campfire Escape",
             image:
               "https://images.unsplash.com/photo-1517824806704-9040b037703b?w=700&auto=format&fit=crop&q=80",
           },
           {
             id: "",
             title: "Summit Ridge",
-            badge: "SUMMIT RIDGE • GROUP TRIP",
+            badge: "Summit Ridge",
             image:
               "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?w=700&auto=format&fit=crop&q=80",
           },
@@ -379,11 +445,10 @@ function Home() {
               : null;
           if (!trip) return fallbackCards[slot];
           const title = trip.title || fallbackCards[slot].title;
-          const durationPart = trip.duration ? ` • ${String(trip.duration).toUpperCase()}` : "";
           return {
             id: trip._id || "",
             title,
-            badge: `${title.toUpperCase()}${durationPart}`,
+            badge: title,
             image: getOptimizedMediaUrl(trip.image, 700, "image"),
           };
         });
@@ -593,7 +658,7 @@ function Home() {
                       className="nature-trip-card home-arch-card"
                       onClick={() => navigate(`/trip/${trip._id}`)}
                     >
-                    {/* CARD IMAGE CONTAINER (Matches Trips Page B3 Nested Radius: 24px outer -> 16px inner) */}
+                    {/* CARD IMAGE CONTAINER */}
                     <div className="home-arch-media">
                       {trip.image?.trim() ? (
                         <img
@@ -609,21 +674,10 @@ function Home() {
                         </div>
                       )}
 
-                      <span className="home-arch-batch-pill">Open Batch &bull; Bengaluru</span>
-
                       <div className="home-arch-duration-pill">
                         <Clock size={12} />
                         <span>{durationText}</span>
                       </div>
-                    </div>
-
-                    {/* ROUTE PROGRESSION BAR */}
-                    <div className="home-arch-route-bar" aria-hidden="true">
-                      <span>Bengaluru</span>
-                      <span>&rarr;</span>
-                      <span>{(trip.location || "Trail").split(",")[0]}</span>
-                      <span>&rarr;</span>
-                      <span>Base Camp</span>
                     </div>
 
                     {/* CARD BODY */}
@@ -635,20 +689,9 @@ function Home() {
 
                       <h3 className="trip-card-heading home-arch-title">{trip.title}</h3>
 
-                      <div className="home-arch-spec-grid">
-                        <div className="home-arch-spec-cell">
-                          <span className="home-arch-spec-label">PICKUP</span>
-                          <span className="home-arch-spec-val">Bengaluru</span>
-                        </div>
-                        <div className="home-arch-spec-cell">
-                          <span className="home-arch-spec-label">GROUP</span>
-                          <span className="home-arch-spec-val">Solo &amp; Friends</span>
-                        </div>
-                        <div className="home-arch-spec-cell">
-                          <span className="home-arch-spec-label">STAY</span>
-                          <span className="home-arch-spec-val">Curated Camp</span>
-                        </div>
-                      </div>
+                      <p className="home-arch-meta-line">
+                        Bengaluru pickup &middot; Solo &amp; friends &middot; Curated stay
+                      </p>
 
                       <div className="home-arch-footer">
                         <div className="pricing-col">
@@ -669,7 +712,7 @@ function Home() {
                             e.stopPropagation();
                           }}
                         >
-                          <span>View Trail</span>
+                          <span>View Trip</span>
                           <ArrowRight size={15} />
                         </Link>
                       </div>
@@ -696,14 +739,6 @@ function Home() {
           </>
         )}
       </section>
-
-      {/* ============================================================
-          SECTION: HOMEPAGE MEDIA GALLERY (The Journey, In Frames.)
-          Continuous Dual-Row Cinematic Marquee
-          ============================================================ */}
-      <Suspense fallback={<div style={{ minHeight: 360 }} aria-hidden="true" />}>
-        <HomepageMediaGallery />
-      </Suspense>
 
       {/* ============================================================
           SECTION 2: WHY TRAVEL WITH TRAVISKA? (Exact Match to Design)
@@ -767,6 +802,14 @@ function Home() {
           ))}
         </div>
       </section>
+
+      {/* ============================================================
+          SECTION: HOMEPAGE MEDIA GALLERY (The Journey, In Frames.)
+          Continuous Dual-Row Cinematic Marquee
+          ============================================================ */}
+      <Suspense fallback={<div style={{ minHeight: 360 }} aria-hidden="true" />}>
+        <HomepageMediaGallery />
+      </Suspense>
 
       {/* ============================================================
           SECTION 3: TRAVELLER STORIES (Exact Match to Design)
@@ -1094,16 +1137,20 @@ function Home() {
                 </div>
 
                 <div className="how-works-steps" role="tablist" aria-label="How Traviska Works Steps">
-                  {steps.map((s) => {
+                  {steps.map((s, idx) => {
                     const isActive = activeHowStep === s.id;
+                    const isLit = howLitSteps[idx];
                     return (
                       <button
                         key={s.id}
+                        ref={(el) => {
+                          howStepRefs.current[idx] = el;
+                        }}
                         type="button"
                         role="tab"
                         aria-selected={isActive}
                         onClick={() => setActiveHowStep(s.id)}
-                        className={`how-step-row ${isActive ? "active" : ""}`}
+                        className={`how-step-row ${isActive ? "active" : ""} ${isLit ? "is-lit" : ""}`.trim()}
                       >
                         <div className="how-step-header">
                           <span className="how-step-num">{s.num}</span>

@@ -132,6 +132,11 @@ const tripSchema = new mongoose.Schema({
     default: "",
   },
 
+  isPrivate: {
+    type: Boolean,
+    default: false,
+  },
+
   createdAt: {
     type: Date,
     default: Date.now,

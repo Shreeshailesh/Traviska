@@ -1,11 +1,16 @@
 const PaymentEvent = require("../models/PaymentEvent");
+const TripSlot = require("../models/TripSlot");
 const {
   rupeesToPaise,
   createOrReconcileInvoiceForBooking,
 } = require("./invoiceService");
 const { ensureInvoicePdfFile } = require("./pdfService");
 const { sendInvoiceEmail } = require("./emailService");
-const { prepareWhatsAppPreview, sendPartialOrBalanceWhatsApp } = require("./whatsappService");
+const {
+  prepareWhatsAppPreview,
+  sendPartialOrBalanceWhatsApp,
+  sendDepartureGroupLinkWhatsApp,
+} = require("./whatsappService");
 
 /**
  * Automatically ensures a verified PaymentEvent, issues/reconciles an Invoice,
@@ -150,6 +155,48 @@ async function issueInvoiceAndNotifyForBooking({
         eventKey: whatsappEventKey,
         optInConfirmed: Boolean(booking.whatsappOptIn || invoice.whatsappDelivery?.optIn),
       });
+    }
+
+    // Also send WhatsApp Group Link to co-travellers if the departure slot already has a link
+    if (
+      Boolean(booking.whatsappOptIn || invoice.whatsappDelivery?.optIn) &&
+      booking.slotId &&
+      Array.isArray(booking.travellerDetails) &&
+      booking.travellerDetails.length > 0
+    ) {
+      const slotDoc = await TripSlot.findById(booking.slotId).select("date whatsappGroupLink").lean();
+      const groupLink = String(slotDoc?.whatsappGroupLink || "").trim();
+      if (groupLink && /^https?:\/\//i.test(groupLink)) {
+        const normalizeLast10 = (p) => String(p || "").replace(/\D/g, "").slice(-10);
+        const seenPhones = new Set();
+        const leadPhone = normalizeLast10(booking.phone);
+        if (leadPhone) seenPhones.add(leadPhone);
+
+        const departureDateStr = slotDoc?.date
+          ? new Date(slotDoc.date).toLocaleDateString("en-IN", {
+              day: "2-digit",
+              month: "short",
+              year: "numeric",
+            })
+          : "Upcoming Departure";
+        const tripTitle = booking.trip?.title || "Traviska Trip";
+
+        for (const t of booking.travellerDetails) {
+          const tPhone = String(t?.phone || "").trim();
+          const last10 = normalizeLast10(tPhone);
+          if (tPhone && last10 && !seenPhones.has(last10)) {
+            seenPhones.add(last10);
+            await sendDepartureGroupLinkWhatsApp({
+              phone: tPhone,
+              customerName: String(t?.name || booking.name || "Traveller").trim(),
+              tripTitle,
+              departureDate: departureDateStr,
+              groupLink,
+              bookingCode: booking.bookingCode || "",
+            }).catch(() => {});
+          }
+        }
+      }
     }
   } catch (waErr) {
     console.error("Invoice WhatsApp dispatch error:", waErr.message);

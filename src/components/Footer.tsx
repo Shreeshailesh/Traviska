@@ -16,7 +16,6 @@ import {
 } from "lucide-react";
 import { FooterMountainPanorama } from "./HomeIllustrations";
 import { usePolicyModal } from "../context/PolicyModalContext";
-import logo from "../assets/logo.jpg";
 import "./Footer.css";
 
 // Clean inline SVGs for exact matching social buttons
@@ -58,10 +57,11 @@ function Footer() {
         <div className="footer-brand-col">
           <Link to="/" className="footer-brand-logo">
             <img
-              src={logo}
+              src="/favicon-512x512.png"
               alt="Traviska"
-              width={36}
-              height={36}
+              width={42}
+              height={42}
+              className="footer-logo-mark"
               style={{ borderRadius: "50%", objectFit: "cover", flexShrink: 0 }}
             />
             <span className="brand-name">TRAVISKA</span>

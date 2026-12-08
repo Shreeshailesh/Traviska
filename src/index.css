@@ -2,8 +2,17 @@
 
 body {
   margin: 0;
-  font-family: "Outfit", sans-serif;
+  font-family: "Inter", system-ui, -apple-system, sans-serif;
   background: #ffffff;
+}
+
+h1,
+h2,
+h3,
+h4,
+.logo-text,
+.brand-name {
+  font-family: "Outfit", "Inter", system-ui, -apple-system, sans-serif;
 }
 
 

@@ -7,6 +7,7 @@ const TripSlot = require("../models/TripSlot");
 const Coupon = require("../models/Coupon");
 const BookingRequest = require("../models/BookingRequest");
 const Invoice = require("../models/Invoice");
+const PaymentEvent = require("../models/PaymentEvent");
 const { POLICY_VERSION, isPartialPaymentBooking, calculateCancellationRefund } = require("../services/cancellationPolicyService");
 const {
   queueAndSendEmail,
@@ -15,6 +16,7 @@ const {
 } = require("../services/notificationOutboxService");
 const { renderCustomerEmail } = require("../services/emailTemplateService");
 const { getPolicyAttachmentFilename } = require("../services/policyPdfService");
+const { sendDepartureGroupLinkWhatsApp } = require("../services/whatsappService");
 
 // Helper to format dates in Indian Standard Time (Asia/Kolkata)
 function formatISTDate(rawDate) {
@@ -92,15 +94,16 @@ module.exports = function adminBookingRoutes({ authMiddleware, adminMiddleware }
         }
       });
 
-      // Deduplicate trips by title: merge duplicate trip packages so all departure slots are combined under one package
+      // Deduplicate catalog trips by title; keep every Private trip distinct by its own _id
       const tripMapByTitle = new Map();
       trips.forEach((t) => {
         const normTitle = (t.title || "").trim().toLowerCase();
         if (!normTitle) return;
-        if (!tripMapByTitle.has(normTitle)) {
-          tripMapByTitle.set(normTitle, { ...t, duplicateIds: [String(t._id)] });
+        const mapKey = t.isPrivate ? `private:${String(t._id)}` : `catalog:${normTitle}`;
+        if (!tripMapByTitle.has(mapKey)) {
+          tripMapByTitle.set(mapKey, { ...t, duplicateIds: [String(t._id)] });
         } else {
-          tripMapByTitle.get(normTitle).duplicateIds.push(String(t._id));
+          tripMapByTitle.get(mapKey).duplicateIds.push(String(t._id));
         }
       });
 
@@ -180,6 +183,7 @@ module.exports = function adminBookingRoutes({ authMiddleware, adminMiddleware }
           duration: t.duration?.trim() || "2 Days / 1 Night",
           price: Number(t.price) || 0,
           image: tripImage,
+          isPrivate: Boolean(t.isPrivate),
           departuresCount: departures.length,
           totalCapacity: totalCapacity > 0 ? totalCapacity : 24,
           totalBooked: totalBooked,
@@ -273,37 +277,54 @@ module.exports = function adminBookingRoutes({ authMiddleware, adminMiddleware }
         }
       } else if (tripId && mongoose.isValidObjectId(tripId)) {
         // Find all bookings for this trip (across all departure slots)
-        const targetTrip = await Trip.findById(tripId).select("title").lean();
+        const targetTrip = await Trip.findById(tripId).select("title isPrivate").lean();
         const targetTitle = targetTrip?.title?.trim();
 
-        const matchingTrips = targetTitle
-          ? await Trip.find({
-              title: new RegExp(`^${targetTitle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"),
+        if (targetTrip?.isPrivate) {
+          // Private trips must match strictly by their own slots so unrelated/old bookings with the same title never leak in
+          const tripSlots = await TripSlot.find({ trip: tripId }).select("_id").lean();
+          const slotIds = tripSlots.map((s) => s._id);
+          filtered = slotIds.length
+            ? await Booking.find({ slotId: { $in: slotIds } })
+                .populate({
+                  path: "slotId",
+                  populate: { path: "trip", select: "title location duration price image isPrivate" },
+                })
+                .sort({ createdAt: -1 })
+                .lean()
+            : [];
+        } else {
+          const matchingTrips = targetTitle
+            ? await Trip.find({
+                isPrivate: { $ne: true },
+                title: new RegExp(`^${targetTitle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"),
+              })
+                .select("_id")
+                .lean()
+            : [];
+          const allTripIds = [tripId, ...matchingTrips.map((t) => String(t._id))];
+
+          const tripSlots = await TripSlot.find({ trip: { $in: allTripIds } }).select("_id").lean();
+          const slotIds = tripSlots.map((s) => s._id);
+
+          const query = {
+            isPrivateTrip: { $ne: true },
+            $or: [
+              { slotId: { $in: slotIds } },
+              ...(targetTitle
+                ? [{ "trip.title": new RegExp(`^${targetTitle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") }]
+                : []),
+            ],
+          };
+
+          filtered = await Booking.find(query)
+            .populate({
+              path: "slotId",
+              populate: { path: "trip", select: "title location duration price image isPrivate" },
             })
-              .select("_id")
-              .lean()
-          : [];
-        const allTripIds = [tripId, ...matchingTrips.map((t) => String(t._id))];
-
-        const tripSlots = await TripSlot.find({ trip: { $in: allTripIds } }).select("_id").lean();
-        const slotIds = tripSlots.map((s) => s._id);
-
-        const query = {
-          $or: [
-            { slotId: { $in: slotIds } },
-            ...(targetTitle
-              ? [{ "trip.title": new RegExp(`^${targetTitle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") }]
-              : []),
-          ],
-        };
-
-        filtered = await Booking.find(query)
-          .populate({
-            path: "slotId",
-            populate: { path: "trip", select: "title location duration price image" },
-          })
-          .sort({ createdAt: -1 })
-          .lean();
+            .sort({ createdAt: -1 })
+            .lean();
+        }
       } else {
         // "all" view - return all bookings
         filtered = await Booking.find()
@@ -440,6 +461,7 @@ module.exports = function adminBookingRoutes({ authMiddleware, adminMiddleware }
         return {
           _id: b._id,
           bookingCode: formatBookingCode(b),
+          isPrivateTrip: Boolean(b.isPrivateTrip),
           name: b.name?.trim() || "Traveller",
           phone: b.phone?.trim() || "-",
           email: b.email?.trim() || "",
@@ -1030,6 +1052,365 @@ module.exports = function adminBookingRoutes({ authMiddleware, adminMiddleware }
   });
 
   /**
+   * POST /admin/bookings/:id/private-reschedule
+   * Reschedule a private trip booking with new date, optional new place, reason, and optional extra charges.
+   */
+  router.post("/admin/bookings/:id/private-reschedule", authMiddleware, adminMiddleware, async (req, res) => {
+    const {
+      newDate,
+      reason = "Rescheduled by admin",
+      newPlace = "",
+      extraCharge = 0,
+      paymentMethod = "UPI",
+      paymentReference = "",
+    } = req.body || {};
+
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: "Invalid booking ID" });
+    }
+    const parsedDate = newDate ? new Date(newDate) : null;
+    if (!parsedDate || Number.isNaN(parsedDate.getTime())) {
+      return res.status(400).json({ success: false, message: "Please select a valid new departure date." });
+    }
+    const extraNum = Math.max(0, Math.round(Number(extraCharge) || 0));
+    if (extraNum > 0 && paymentMethod !== "Cash" && !String(paymentReference || "").trim()) {
+      return res.status(400).json({ success: false, message: "Payment / UTR reference is required for extra charges." });
+    }
+
+    const session = await mongoose.startSession();
+    try {
+      session.startTransaction();
+
+      const booking = await Booking.findById(req.params.id).session(session);
+      if (!booking) {
+        await session.abortTransaction();
+        return res.status(404).json({ success: false, message: "Booking not found" });
+      }
+      if (booking.status === "Cancelled") {
+        await session.abortTransaction();
+        return res.status(400).json({ success: false, message: "Cancelled bookings cannot be rescheduled." });
+      }
+
+      const oldDateStr = formatISTDate(booking.date);
+      const newDateStr = formatISTDate(parsedDate);
+      const oldPlace = booking.trip?.location || "";
+      const cleanPlace = String(newPlace || "").trim() || oldPlace;
+      const cleanReason = String(reason || "").trim() || "Rescheduled by admin";
+
+      if (booking.slotId) {
+        const slot = await TripSlot.findById(booking.slotId).session(session);
+        if (slot) {
+          slot.date = parsedDate;
+          await slot.save({ session });
+          if (cleanPlace && cleanPlace !== oldPlace && slot.trip) {
+            await Trip.updateOne({ _id: slot.trip }, { $set: { location: cleanPlace } }, { session });
+          }
+        }
+      }
+
+      booking.date = parsedDate;
+      if (cleanPlace && booking.trip) {
+        booking.trip.location = cleanPlace;
+      }
+      if (extraNum > 0) {
+        booking.total = Number(booking.total || 0) + extraNum;
+        booking.paidAmount = Number(booking.paidAmount || 0) + extraNum;
+      }
+      booking.isRescheduled = true;
+      booking.rescheduledAt = new Date();
+      booking.rescheduleReason = cleanReason;
+      booking.rescheduleHistory = booking.rescheduleHistory || [];
+      booking.rescheduleHistory.push({
+        oldSlotId: booking.slotId || null,
+        newSlotId: booking.slotId || null,
+        oldDate: oldDateStr,
+        newDate: newDateStr,
+        reason: cleanReason,
+        note: [
+          cleanPlace !== oldPlace ? `Place changed: ${oldPlace} -> ${cleanPlace}` : "",
+          extraNum > 0 ? `Extra charge: ₹${extraNum} (${paymentMethod}${paymentReference ? ` • ${paymentReference}` : ""})` : "",
+        ]
+          .filter(Boolean)
+          .join(" | "),
+        rescheduledAt: new Date(),
+        rescheduledBy: req.user?.email || req.user?.name || "Admin",
+      });
+
+      await booking.save({ session });
+      await session.commitTransaction();
+
+      if (extraNum > 0) {
+        try {
+          const isProdEnv = process.env.NODE_ENV === "production";
+          await PaymentEvent.create({
+            eventId: `PVT_RESCHED_${booking._id}_${Date.now()}`,
+            environment: isProdEnv ? "live" : "test",
+            isSimulated: !isProdEnv,
+            bookingId: booking._id,
+            bookingCode: formatBookingCode(booking),
+            provider: "admin_manual",
+            providerPaymentId: String(paymentReference || "").trim() || `RESCH_${String(booking._id).slice(-6)}`,
+            paymentType: "Balance",
+            paymentMethod: paymentMethod || "UPI",
+            amountPaise: extraNum * 100,
+            currency: "INR",
+            status: "succeeded",
+            verified: true,
+            notes: `Private trip reschedule extra charge (${cleanReason})`,
+            occurredAt: new Date(),
+            createdBy: req.user?._id || null,
+          });
+          const inv = await Invoice.findOne({ bookingId: booking._id });
+          if (inv && inv.pricing) {
+            inv.pricing.totalPayablePaise = Number(inv.pricing.totalPayablePaise || 0) + extraNum * 100;
+            inv.pricing.netPaidPaise = Number(inv.pricing.netPaidPaise || 0) + extraNum * 100;
+            await inv.save();
+          }
+        } catch (payErr) {
+          console.warn("Private reschedule extra charge record warning:", payErr.message);
+        }
+      }
+
+      try {
+        const reqDoc = await BookingRequest.create({
+          requestCode: `REQ-${crypto.randomBytes(3).toString("hex").toUpperCase()}`,
+          bookingId: booking._id,
+          bookingCode: formatBookingCode(booking),
+          customerId: booking.customerId || null,
+          customerSnapshot: { name: booking.name || "", email: booking.email || "", phone: booking.phone || "" },
+          tripTitle: booking.trip?.title || "",
+          requestType: "CustomerReschedule",
+          status: "Completed",
+          reason: cleanReason,
+          oldSlotId: booking.slotId || null,
+          oldDate: oldDateStr,
+          proposedSlotId: booking.slotId || null,
+          proposedDate: newDateStr,
+          travellers: Number(booking.travellers) || 1,
+          reviewedBy: req.user?.email || req.user?.name || "Admin",
+          reviewedAt: new Date(),
+          isReadByAdmin: true,
+          auditHistory: [
+            {
+              action: "Admin Rescheduled Private Trip",
+              actor: req.user?.email || req.user?.name || "Admin",
+              note: `Moved from ${oldDateStr} to ${newDateStr}${cleanPlace !== oldPlace ? `, place: ${cleanPlace}` : ""}${extraNum > 0 ? `, extra charge: ₹${extraNum}` : ""}.`,
+            },
+          ],
+        });
+
+        const details = [
+          { label: "Booking ID", value: formatBookingCode(booking) },
+          { label: "Trip", value: booking.trip?.title || "Traviska Trip" },
+          { label: "Previous Date", value: oldDateStr },
+          { label: "New Departure Date", value: newDateStr, highlight: true },
+          { label: "Location / Place", value: cleanPlace || "—" },
+          { label: "Reason", value: cleanReason },
+        ];
+        if (extraNum > 0) {
+          details.push({ label: "Extra Charges", value: `₹${extraNum.toLocaleString("en-IN")} (${paymentMethod})` });
+        }
+
+        const adminReschedEmail = renderCustomerEmail({
+          eyebrow: "RESCHEDULE UPDATE",
+          statusLabel: "Rescheduled",
+          statusTone: "success",
+          title: "Private Trip Rescheduled",
+          customerName: booking.name || "Traveller",
+          introParagraphs: [
+            `Your private trip booking ${formatBookingCode(booking)} (${booking.trip?.title || "Traviska Trip"}) has been rescheduled.`,
+          ],
+          details,
+          nextStepsBody: "Your updated trip schedule is confirmed. View updated details in My Trips.",
+          ctaLabel: "View My Trips",
+          ctaUrl: "https://traviska.com/customer/dashboard",
+          policyAttachmentName: getPolicyAttachmentFilename(booking.policyVersion || POLICY_VERSION),
+        });
+
+        await queueAndSendEmail({
+          audience: "customer",
+          eventType: "AdminRescheduledBooking",
+          bookingId: booking._id,
+          requestId: reqDoc._id,
+          recipient: booking.email,
+          subject: `Traviska — Booking Rescheduled (${formatBookingCode(booking)})`,
+          textBody: adminReschedEmail.text,
+          htmlBody: adminReschedEmail.html,
+          attachPolicyVersion: booking.policyVersion || POLICY_VERSION,
+          idempotencyKey: `admin-resched-email:${reqDoc._id}`,
+        });
+
+        await queueAndSendWhatsApp({
+          booking,
+          eventType: "AdminRescheduledBooking",
+          requestId: reqDoc._id,
+          templateName: process.env.WHATSAPP_RESCHEDULE_CONFIRMED_TEMPLATE_NAME || "traviska_reschedule_confirmed",
+          templateParams: [
+            booking.name || "Traveller",
+            formatBookingCode(booking),
+            booking.trip?.title || "Traviska Trip",
+            newDateStr,
+          ],
+          idempotencyKey: `admin-resched-wa:${reqDoc._id}`,
+        });
+
+        await sendStaffAlertEmail({
+          eventType: "Admin Rescheduled Private Trip",
+          booking,
+          request: reqDoc,
+          summaryText: `Private trip rescheduled from ${oldDateStr} to ${newDateStr} (${cleanPlace}). Reason: ${cleanReason}${extraNum > 0 ? `. Extra charge: ₹${extraNum}` : ""}`,
+          idempotencyKeyPrefix: `staff-admin-resched:${reqDoc._id}`,
+        });
+      } catch (notifErr) {
+        console.warn("Post-private-reschedule notification warning:", notifErr.message);
+      }
+
+      return res.json({
+        success: true,
+        message: `Private trip rescheduled to ${newDateStr}`,
+        booking,
+      });
+    } catch (err) {
+      if (session.inTransaction()) await session.abortTransaction();
+      console.error("Private reschedule failed:", err);
+      return res.status(500).json({ success: false, message: err.message || "Failed to reschedule private trip" });
+    } finally {
+      await session.endSession();
+    }
+  });
+
+  /**
+   * POST /admin/bookings/:id/add-travellers
+   * Add additional travellers to an existing private trip booking.
+   */
+  router.post("/admin/bookings/:id/add-travellers", authMiddleware, adminMiddleware, async (req, res) => {
+    const {
+      newTravellers = [],
+      extraAmount = 0,
+      paymentMethod = "UPI",
+      paymentReference = "",
+    } = req.body || {};
+
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: "Invalid booking ID" });
+    }
+    if (!Array.isArray(newTravellers) || newTravellers.length === 0) {
+      return res.status(400).json({ success: false, message: "Please provide at least one traveller to add." });
+    }
+    const extraNum = Math.max(0, Math.round(Number(extraAmount) || 0));
+    if (extraNum > 0 && paymentMethod !== "Cash" && !String(paymentReference || "").trim()) {
+      return res.status(400).json({ success: false, message: "Payment / UTR reference is required when charging extra." });
+    }
+
+    const cleanedTravellers = newTravellers.map((t) => ({
+      name: String(t?.name || "").trim(),
+      phone: String(t?.phone || "").trim(),
+      gender: String(t?.gender || "Male"),
+      age: String(t?.age || "25").trim(),
+    }));
+    if (cleanedTravellers.some((t) => !t.name)) {
+      return res.status(400).json({ success: false, message: "Each new traveller must have a full name." });
+    }
+
+    const session = await mongoose.startSession();
+    try {
+      session.startTransaction();
+
+      const booking = await Booking.findById(req.params.id).session(session);
+      if (!booking) {
+        await session.abortTransaction();
+        return res.status(404).json({ success: false, message: "Booking not found" });
+      }
+      if (booking.status === "Cancelled") {
+        await session.abortTransaction();
+        return res.status(400).json({ success: false, message: "Cannot add travellers to a cancelled booking." });
+      }
+
+      const addedCount = cleanedTravellers.length;
+      booking.travellers = (Number(booking.travellers) || 0) + addedCount;
+      booking.travellerDetails = [...(booking.travellerDetails || []), ...cleanedTravellers];
+      if (extraNum > 0) {
+        booking.total = Number(booking.total || 0) + extraNum;
+        booking.paidAmount = Number(booking.paidAmount || 0) + extraNum;
+      }
+      booking.markModified("travellerDetails");
+      await booking.save({ session });
+
+      let slotDoc = null;
+      if (booking.slotId) {
+        slotDoc = await TripSlot.findByIdAndUpdate(
+          booking.slotId,
+          { $inc: { totalSlots: addedCount, bookedSlots: booking.status === "Confirmed" ? addedCount : 0 } },
+          { new: true, session }
+        );
+      }
+
+      await session.commitTransaction();
+
+      if (extraNum > 0) {
+        try {
+          const isProdEnv = process.env.NODE_ENV === "production";
+          await PaymentEvent.create({
+            eventId: `PVT_ADD_TRAV_${booking._id}_${Date.now()}`,
+            environment: isProdEnv ? "live" : "test",
+            isSimulated: !isProdEnv,
+            bookingId: booking._id,
+            bookingCode: formatBookingCode(booking),
+            provider: "admin_manual",
+            providerPaymentId: String(paymentReference || "").trim() || `ADD_${String(booking._id).slice(-6)}`,
+            paymentType: "Balance",
+            paymentMethod: paymentMethod || "UPI",
+            amountPaise: extraNum * 100,
+            currency: "INR",
+            status: "succeeded",
+            verified: true,
+            notes: `Added ${addedCount} traveller(s) to private trip`,
+            occurredAt: new Date(),
+            createdBy: req.user?._id || null,
+          });
+          const inv = await Invoice.findOne({ bookingId: booking._id });
+          if (inv && inv.pricing) {
+            inv.pricing.totalPayablePaise = Number(inv.pricing.totalPayablePaise || 0) + extraNum * 100;
+            inv.pricing.netPaidPaise = Number(inv.pricing.netPaidPaise || 0) + extraNum * 100;
+            await inv.save();
+          }
+        } catch (payErr) {
+          console.warn("Add travellers payment record warning:", payErr.message);
+        }
+      }
+
+      if (booking.whatsappOptIn && slotDoc?.whatsappGroupLink && /^https?:\/\//i.test(slotDoc.whatsappGroupLink)) {
+        const tripTitle = booking.trip?.title || "Traviska Trip";
+        const departureDate = formatISTDate(slotDoc.date || booking.date);
+        for (const t of cleanedTravellers) {
+          if (t.phone && t.phone.replace(/\D/g, "").length >= 10) {
+            await sendDepartureGroupLinkWhatsApp({
+              phone: t.phone,
+              customerName: t.name,
+              tripTitle,
+              departureDate,
+              groupLink: slotDoc.whatsappGroupLink,
+              bookingCode: formatBookingCode(booking),
+            }).catch(() => {});
+          }
+        }
+      }
+
+      return res.json({
+        success: true,
+        message: `Added ${addedCount} traveller(s) to ${formatBookingCode(booking)}.`,
+        booking,
+      });
+    } catch (err) {
+      if (session.inTransaction()) await session.abortTransaction();
+      console.error("Add travellers failed:", err);
+      return res.status(500).json({ success: false, message: err.message || "Failed to add travellers" });
+    } finally {
+      await session.endSession();
+    }
+  });
+
+  /**
    * DELETE /admin/bookings/:id
    * Permanently deletes a single booking and releases slot capacity if confirmed
    */
@@ -1071,6 +1452,116 @@ module.exports = function adminBookingRoutes({ authMiddleware, adminMiddleware }
       success: false,
       message: "Destructive booking purge is disabled. Legitimate customer records, cancelled bookings, and rescheduled bookings are protected under financial retention policies.",
     });
+  });
+
+  /**
+   * PATCH /admin/bookings/:id/traveller-phone
+   * Update primary or co-traveller phone number on a booking.
+   */
+  router.patch("/admin/bookings/:id/traveller-phone", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { id } = req.params;
+      if (!mongoose.isValidObjectId(id)) {
+        return res.status(400).json({ success: false, message: "Invalid booking ID." });
+      }
+      const { travellerIndex, isLead, phone } = req.body || {};
+      const cleanPhone = String(phone || "").trim();
+      const digits = cleanPhone.replace(/\D/g, "");
+      if (digits.length < 10) {
+        return res.status(400).json({ success: false, message: "Please enter a valid 10-digit phone number." });
+      }
+
+      const booking = await Booking.findById(id);
+      if (!booking) {
+        return res.status(404).json({ success: false, message: "Booking not found." });
+      }
+
+      if (isLead) {
+        booking.phone = cleanPhone;
+        if (Array.isArray(booking.travellerDetails) && booking.travellerDetails.length > 0) {
+          booking.travellerDetails[0].phone = cleanPhone;
+        }
+      } else if (
+        Number.isInteger(travellerIndex) &&
+        travellerIndex >= 0 &&
+        Array.isArray(booking.travellerDetails) &&
+        booking.travellerDetails[travellerIndex]
+      ) {
+        booking.travellerDetails[travellerIndex].phone = cleanPhone;
+        if (travellerIndex === 0) {
+          booking.phone = cleanPhone;
+        }
+      } else {
+        return res.status(400).json({ success: false, message: "Traveller not found on booking." });
+      }
+
+      booking.markModified("travellerDetails");
+      await booking.save();
+
+      return res.json({
+        success: true,
+        message: "Phone number updated.",
+        booking,
+      });
+    } catch (err) {
+      console.error("Update traveller phone error:", err);
+      return res.status(500).json({ success: false, message: "Failed to update phone number." });
+    }
+  });
+
+  /**
+   * POST /admin/bookings/:id/send-group-link
+   * Send WhatsApp Group Link via Meta Cloud API to a specific traveller phone on a booking.
+   */
+  router.post("/admin/bookings/:id/send-group-link", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const { id } = req.params;
+      if (!mongoose.isValidObjectId(id)) {
+        return res.status(400).json({ success: false, message: "Invalid booking ID." });
+      }
+      const { phone, name, groupLink } = req.body || {};
+      const cleanPhone = String(phone || "").trim();
+      if (!cleanPhone || cleanPhone.replace(/\D/g, "").length < 10) {
+        return res.status(400).json({ success: false, message: "Valid phone number is required." });
+      }
+
+      const booking = await Booking.findById(id).lean();
+      if (!booking) {
+        return res.status(404).json({ success: false, message: "Booking not found." });
+      }
+
+      const slot = booking.slotId
+        ? await TripSlot.findById(booking.slotId).populate("trip", "title").lean()
+        : null;
+      const effectiveLink = String(groupLink || slot?.whatsappGroupLink || "").trim();
+      if (!effectiveLink || !/^https?:\/\//i.test(effectiveLink)) {
+        return res.status(400).json({ success: false, message: "Please enter/save a valid WhatsApp group link first." });
+      }
+
+      const tripTitle = booking.trip?.title || slot?.trip?.title || "Traviska Trip";
+      const departureDate = formatISTDate(slot?.date || booking.date);
+
+      const sendRes = await sendDepartureGroupLinkWhatsApp({
+        phone: cleanPhone,
+        customerName: String(name || booking.name || "Traveller").trim(),
+        tripTitle,
+        departureDate,
+        groupLink: effectiveLink,
+        bookingCode: formatBookingCode(booking),
+      });
+
+      return res.json({
+        success: sendRes.status === "API Accepted",
+        status: sendRes.status,
+        message:
+          sendRes.status === "API Accepted"
+            ? `WhatsApp group link sent to ${cleanPhone}`
+            : sendRes.error || `WhatsApp status: ${sendRes.status}`,
+      });
+    } catch (err) {
+      console.error("Send single group link error:", err);
+      return res.status(500).json({ success: false, message: "Failed to send WhatsApp group link." });
+    }
   });
 
   return router;

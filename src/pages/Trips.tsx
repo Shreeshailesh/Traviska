@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   MapPin,
@@ -7,6 +7,8 @@ import {
   ArrowRight,
   X,
   Search,
+  SlidersHorizontal,
+  Calendar,
 } from "lucide-react";
 import { SEO } from "../components/SEO";
 import { useTrips } from "../lib/tripsStore";
@@ -43,7 +45,86 @@ function Trips() {
   const [durationFilter, setDurationFilter] = useState<
     "all" | "weekend" | "extended"
   >("all");
+  const [dateFilter, setDateFilter] = useState<
+    "any" | "weekend" | "month" | "custom"
+  >("any");
+  const [customDate, setCustomDate] = useState("");
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [inlineQuery, setInlineQuery] = useState(searchQuery);
+  const stepRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const [revealedSteps, setRevealedSteps] = useState<boolean[]>([false, false, false]);
+
+  useEffect(() => {
+    let rafId: number | null = null;
+    const checkSteps = () => {
+      rafId = null;
+      const vh = Math.min(
+        window.innerHeight || 800,
+        document.documentElement?.clientHeight || 800
+      );
+      const isMobile = window.innerWidth <= 640;
+      const els = stepRefs.current;
+
+      setRevealedSteps((prev) => {
+        const next = [false, false, false];
+        if (isMobile) {
+          els.forEach((el, idx) => {
+            if (!el) return;
+            const rect = el.getBoundingClientRect();
+            next[idx] = rect.top <= vh * 0.85;
+          });
+        } else {
+          const firstEl = els[0];
+          if (firstEl) {
+            const top = firstEl.getBoundingClientRect().top;
+            next[0] = top <= vh * 0.86;
+            next[1] = top <= vh * 0.70;
+            next[2] = top <= vh * 0.54;
+          }
+        }
+        if (next[0] === prev[0] && next[1] === prev[1] && next[2] === prev[2]) {
+          return prev;
+        }
+        return next;
+      });
+    };
+
+    const onScroll = () => {
+      if (rafId === null) {
+        rafId = requestAnimationFrame(checkSteps);
+      }
+    };
+
+    checkSteps();
+    const timer = window.setTimeout(checkSteps, 200);
+    const rootEl = document.getElementById("root");
+    window.addEventListener("scroll", onScroll, { passive: true });
+    document.addEventListener("scroll", onScroll, true);
+    rootEl?.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("touchmove", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
+
+    let observer: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== "undefined") {
+      observer = new IntersectionObserver(onScroll, {
+        threshold: [0, 0.2, 0.4, 0.6, 0.8, 1],
+      });
+      stepRefs.current.forEach((el) => {
+        if (el) observer?.observe(el);
+      });
+    }
+
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      window.clearTimeout(timer);
+      window.removeEventListener("scroll", onScroll);
+      document.removeEventListener("scroll", onScroll, true);
+      rootEl?.removeEventListener("scroll", onScroll);
+      window.removeEventListener("touchmove", onScroll);
+      window.removeEventListener("resize", onScroll);
+      observer?.disconnect();
+    };
+  }, []);
 
   const { trips, loading, error, retry } = useTrips();
 
@@ -73,6 +154,46 @@ function Trips() {
           : !isWeekendDuration(trip.duration);
 
     if (!matchesDuration) return false;
+
+    if (dateFilter !== "any") {
+      const rawDates: string[] = [];
+      if (trip.selectedDate) rawDates.push(String(trip.selectedDate));
+      if (trip.date) rawDates.push(String(trip.date));
+      if (trip.startDate) rawDates.push(String(trip.startDate));
+      if (Array.isArray(trip.availableDates)) {
+        trip.availableDates.forEach((d: any) => d && rawDates.push(String(d)));
+      }
+      const parsedDates = rawDates
+        .map((d) => new Date(d))
+        .filter((d) => !isNaN(d.getTime()));
+
+      if (parsedDates.length === 0) return false;
+
+      const now = new Date();
+      if (dateFilter === "custom" && customDate) {
+        const matchesCustom = parsedDates.some(
+          (d) => d.toISOString().slice(0, 10) === customDate
+        );
+        if (!matchesCustom) return false;
+      } else if (dateFilter === "weekend") {
+        const day = now.getDay();
+        const daysToFri = (5 - day + 7) % 7;
+        const fri = new Date(now);
+        fri.setHours(0, 0, 0, 0);
+        fri.setDate(now.getDate() + daysToFri);
+        const sun = new Date(fri);
+        sun.setDate(fri.getDate() + 2);
+        sun.setHours(23, 59, 59, 999);
+        if (!parsedDates.some((d) => d >= fri && d <= sun)) return false;
+      } else if (dateFilter === "month") {
+        const m = now.getMonth();
+        const y = now.getFullYear();
+        if (!parsedDates.some((d) => d.getMonth() === m && d.getFullYear() === y)) {
+          return false;
+        }
+      }
+    }
+
     if (!activeQuery) return true;
     return (
       trip.title?.toLowerCase().includes(activeQuery) ||
@@ -87,8 +208,13 @@ function Trips() {
   const clearSearch = () => {
     setInlineQuery("");
     setDurationFilter("all");
+    setDateFilter("any");
+    setCustomDate("");
     setSearchParams({});
   };
+
+  const activeFilterCount =
+    (durationFilter !== "all" ? 1 : 0) + (dateFilter !== "any" ? 1 : 0);
 
   const scrollToCatalog = () => {
     const el = document.getElementById("trips-catalog-grid");
@@ -136,13 +262,17 @@ function Trips() {
         ];
 
   const [activeDeckIdx, setActiveDeckIdx] = useState(0);
+  const [deckPauseUntil, setDeckPauseUntil] = useState(0);
+  const deckPointerStartX = useRef<number | null>(null);
+  const deckDidDrag = useRef(false);
 
   useEffect(() => {
     const timer = setInterval(() => {
+      if (Date.now() < deckPauseUntil) return;
       setActiveDeckIdx((prev) => (prev + 1) % deckTrips.length);
-    }, 2400);
+    }, 2800);
     return () => clearInterval(timer);
-  }, [deckTrips.length]);
+  }, [deckTrips.length, deckPauseUntil]);
 
   const safeActiveIdx = activeDeckIdx % deckTrips.length;
 
@@ -200,28 +330,33 @@ function Trips() {
                 across Bengaluru, handpicked stays, and certified outdoor trip
                 captains.
               </p>
-
-              <div
-                className="trips-trust-bar lx-hero-stagger-4"
-                aria-label="Traviska guarantees"
-              >
-                <span className="trips-trust-pill">
-                  <span className="trips-eyebrow-dot" aria-hidden="true" />
-                  <span>Verified Trip Captains</span>
-                </span>
-                <span className="trips-trust-pill">
-                  <span className="trips-eyebrow-dot" aria-hidden="true" />
-                  <span>Solo Traveller Friendly</span>
-                </span>
-                <span className="trips-trust-pill">
-                  <span className="trips-eyebrow-dot" aria-hidden="true" />
-                  <span>Transparent Per Person Pricing</span>
-                </span>
-              </div>
             </div>
 
             {/* Right 3D Layered Stack: All card shades visible at back, front goes back & second comes to front */}
-            <div className="trips-hero-visual-stack">
+            <div
+              className="trips-hero-visual-stack"
+              onPointerDown={(e) => {
+                deckPointerStartX.current = e.clientX;
+                deckDidDrag.current = false;
+              }}
+              onPointerUp={(e) => {
+                if (deckPointerStartX.current === null) return;
+                const dx = e.clientX - deckPointerStartX.current;
+                deckPointerStartX.current = null;
+                if (Math.abs(dx) > 20) {
+                  deckDidDrag.current = true;
+                  setDeckPauseUntil(Date.now() + 5000);
+                  setActiveDeckIdx((prev) =>
+                    dx < 0
+                      ? (prev + 1) % deckTrips.length
+                      : (prev - 1 + deckTrips.length) % deckTrips.length
+                  );
+                }
+              }}
+              onPointerCancel={() => {
+                deckPointerStartX.current = null;
+              }}
+            >
               {deckTrips.map((deckTrip, idx) => {
                 const total = deckTrips.length;
                 const rel = (idx - safeActiveIdx + total) % total;
@@ -242,7 +377,12 @@ function Trips() {
                     key={`${deckTrip._id || "deck"}-${idx}`}
                     className={`trips-deck-card ${layerClass}`}
                     onClick={() => {
+                      if (deckDidDrag.current) {
+                        deckDidDrag.current = false;
+                        return;
+                      }
                       if (rel !== 0) {
+                        setDeckPauseUntil(Date.now() + 5000);
                         setActiveDeckIdx(idx);
                       } else if (cleanId && !cleanId.startsWith("fallback")) {
                         navigate(`/trip/${cleanId}`);
@@ -260,39 +400,26 @@ function Trips() {
                             : aboutBg
                         }
                         alt={deckTrip.title || "Featured Traviska Expedition"}
+                        draggable={false}
                       />
-                      <div className="trips-stack-overlay">
-                        <div className="trips-stack-badges">
-                          <span className="trips-glass-tag">
-                            0{idx + 1} · Verified Batch
-                          </span>
-                          <span className="trips-glass-tag trips-glass-tag-white">
+                      <div className="trips-stack-front-foot">
+                        <div>
+                          <div className="trips-stack-title">
+                            {deckTrip.title || "Curated Highland & Trail Escape"}
+                          </div>
+                          <div className="trips-stack-eyebrow">
+                            {deckTrip.location || "Western Ghats"} &middot;{" "}
                             {deckTrip.duration?.trim() || "2 Days / 1 Night"}
+                          </div>
+                        </div>
+                        {deckTrip.price ? (
+                          <span className="trips-stack-price">
+                            ₹{Number(deckTrip.price).toLocaleString("en-IN")}
                           </span>
-                        </div>
+                        ) : (
+                          <span className="trips-stack-price">Explore →</span>
+                        )}
                       </div>
-                    </div>
-
-                    <div className="trips-stack-front-foot">
-                      <div>
-                        <div className="trips-stack-eyebrow">
-                          FEATURED ROUTE ·{" "}
-                          {(
-                            deckTrip.location || "WESTERN GHATS"
-                          ).toUpperCase()}
-                        </div>
-                        <div className="trips-stack-title">
-                          {deckTrip.title ||
-                            "Curated Highland & Trail Escape"}
-                        </div>
-                      </div>
-                      {deckTrip.price ? (
-                        <span className="trips-stack-price">
-                          ₹{Number(deckTrip.price).toLocaleString("en-IN")}
-                        </span>
-                      ) : (
-                        <span className="trips-stack-price">Explore →</span>
-                      )}
                     </div>
                   </div>
                 );
@@ -319,14 +446,14 @@ function Trips() {
             </div>
           </div>
 
-          {/* B3 Nested-Radius 3D Expedition Command Dock (24px outer, 8px gap -> 16px inner) */}
+          {/* Unified Search & Duration Filter Bar */}
           <div
             className="trips-command-console lx-hero-stagger-5"
             role="region"
             aria-label="Filter expeditions"
           >
             <div className="trips-console-search">
-              <Search size={16} color="#a8e063" aria-hidden="true" />
+              <Search size={17} className="trips-search-icon" aria-hidden="true" />
               <input
                 type="search"
                 value={inlineQuery}
@@ -343,7 +470,7 @@ function Trips() {
                     scrollToCatalog();
                   }
                 }}
-                placeholder="Search destination, trail, or duration..."
+                placeholder="Where to next? Search destination or trail..."
                 aria-label="Search destination, trail, or duration"
               />
               {(inlineQuery || searchQuery) && (
@@ -356,7 +483,17 @@ function Trips() {
                   <X size={14} />
                 </button>
               )}
+              <button
+                type="button"
+                className="trips-mobile-go-btn"
+                onClick={scrollToCatalog}
+                aria-label="Search trips"
+              >
+                <ArrowRight size={15} />
+              </button>
             </div>
+
+            <span className="trips-console-divider" aria-hidden="true" />
 
             <div
               className="trips-console-filters"
@@ -367,18 +504,16 @@ function Trips() {
                 [
                   {
                     key: "all",
-                    label: `All Expeditions${trips.length ? ` (${trips.length})` : ""
-                      }`,
+                    label: `All${trips.length ? ` (${trips.length})` : ""}`,
                   },
-                  { key: "weekend", label: "Weekend (2 to 3 Days)" },
-                  { key: "extended", label: "Extended (4+ Days)" },
+                  { key: "weekend", label: "2–3 Days" },
+                  { key: "extended", label: "4+ Days" },
                 ] as const
               ).map((tab) => (
                 <button
                   key={tab.key}
                   type="button"
-                  className={`trips-console-pill ${durationFilter === tab.key ? "active" : ""
-                    }`}
+                  className={`trips-console-pill ${durationFilter === tab.key ? "active" : ""}`}
                   onClick={() => setDurationFilter(tab.key)}
                 >
                   {tab.label}
@@ -392,11 +527,114 @@ function Trips() {
                 className="trips-console-cta"
                 onClick={scrollToCatalog}
               >
-                <span>Filter Batches</span>
+                <span>Explore</span>
                 <ArrowRight size={15} />
               </button>
             </MagneticButton>
+
+            {/* Mobile single Filter button */}
+            <button
+              type="button"
+              className={`trips-mobile-filter-trigger ${mobileFilterOpen || activeFilterCount > 0 ? "active" : ""}`}
+              onClick={() => setMobileFilterOpen((prev) => !prev)}
+              aria-expanded={mobileFilterOpen}
+            >
+              <SlidersHorizontal size={14} />
+              <span>Filter</span>
+              {activeFilterCount > 0 && (
+                <span className="trips-filter-count-badge">{activeFilterCount}</span>
+              )}
+            </button>
           </div>
+
+          {mobileFilterOpen && (
+            <div className="trips-mobile-filter-box" role="dialog" aria-label="Filter trips">
+              <div className="mobile-filter-group">
+                <span className="mobile-filter-label">Duration</span>
+                <div className="mobile-filter-pills">
+                  {(
+                    [
+                      { key: "all", label: `All${trips.length ? ` (${trips.length})` : ""}` },
+                      { key: "weekend", label: "2–3 Days" },
+                      { key: "extended", label: "4+ Days" },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      className={`mobile-filter-pill ${durationFilter === tab.key ? "active" : ""}`}
+                      onClick={() => setDurationFilter(tab.key)}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="mobile-filter-group">
+                <span className="mobile-filter-label">Dates</span>
+                <div className="mobile-filter-pills">
+                  {(
+                    [
+                      { key: "any", label: "Any Date" },
+                      { key: "weekend", label: "This Weekend" },
+                      { key: "month", label: "This Month" },
+                    ] as const
+                  ).map((d) => (
+                    <button
+                      key={d.key}
+                      type="button"
+                      className={`mobile-filter-pill ${dateFilter === d.key ? "active" : ""}`}
+                      onClick={() => {
+                        setDateFilter(d.key);
+                        setCustomDate("");
+                      }}
+                    >
+                      {d.label}
+                    </button>
+                  ))}
+                </div>
+
+                <label className="mobile-filter-date-input-wrap">
+                  <Calendar size={14} />
+                  <input
+                    type="date"
+                    value={customDate}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCustomDate(val);
+                      setDateFilter(val ? "custom" : "any");
+                    }}
+                    aria-label="Filter by specific date"
+                  />
+                </label>
+              </div>
+
+              <div className="mobile-filter-actions">
+                <button
+                  type="button"
+                  className="mobile-filter-reset"
+                  onClick={() => {
+                    setDurationFilter("all");
+                    setDateFilter("any");
+                    setCustomDate("");
+                  }}
+                >
+                  Reset
+                </button>
+                <button
+                  type="button"
+                  className="mobile-filter-apply"
+                  onClick={() => {
+                    setMobileFilterOpen(false);
+                    scrollToCatalog();
+                  }}
+                >
+                  Show {filteredTrips.length} {filteredTrips.length === 1 ? "Trip" : "Trips"}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </header>
 
@@ -652,7 +890,14 @@ function Trips() {
           </ScrollReveal>
 
           <div className="lx-steps-grid">
-            <ScrollReveal delayMs={0}>
+            <div
+              ref={(el) => {
+                stepRefs.current[0] = el;
+              }}
+              data-step-idx="0"
+              className={`lx-step-item ${revealedSteps[0] ? "is-revealed" : ""}`}
+              style={{ transitionDelay: "0ms" }}
+            >
               <TiltCard className="lx-step-card">
                 <span className="lx-step-num" aria-hidden="true">
                   01
@@ -663,9 +908,16 @@ function Trips() {
                   weekend departure dates.
                 </p>
               </TiltCard>
-            </ScrollReveal>
+            </div>
 
-            <ScrollReveal delayMs={90}>
+            <div
+              ref={(el) => {
+                stepRefs.current[1] = el;
+              }}
+              data-step-idx="1"
+              className={`lx-step-item ${revealedSteps[1] ? "is-revealed" : ""}`}
+              style={{ transitionDelay: "180ms" }}
+            >
               <TiltCard className="lx-step-card">
                 <span className="lx-step-num" aria-hidden="true">
                   02
@@ -676,9 +928,16 @@ function Trips() {
                   or group travellers online.
                 </p>
               </TiltCard>
-            </ScrollReveal>
+            </div>
 
-            <ScrollReveal delayMs={180}>
+            <div
+              ref={(el) => {
+                stepRefs.current[2] = el;
+              }}
+              data-step-idx="2"
+              className={`lx-step-item ${revealedSteps[2] ? "is-revealed" : ""}`}
+              style={{ transitionDelay: "360ms" }}
+            >
               <TiltCard className="lx-step-card">
                 <span className="lx-step-num" aria-hidden="true">
                   03
@@ -689,7 +948,7 @@ function Trips() {
                   from your Traveller Dashboard.
                 </p>
               </TiltCard>
-            </ScrollReveal>
+            </div>
           </div>
         </div>
       </section>

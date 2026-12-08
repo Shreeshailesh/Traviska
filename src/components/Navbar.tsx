@@ -4,7 +4,6 @@ import axios from "axios";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Search, ChevronRight, User, LogOut, LayoutDashboard, ChevronDown, Bell, Tag, Copy, Check, Calendar, CreditCard } from "lucide-react";
 import { API_BASE_URL } from "../api";
-import logo from "../assets/logo.jpg";
 import "./Navbar.css";
 
 function Navbar() {
@@ -323,7 +322,13 @@ function Navbar() {
     >
       {/* LOGO */}
       <Link to="/" className="logo-section">
-        <img src={logo} alt="Traviska" width={36} height={36} className="logo-img" />
+        <img
+          src="/favicon-512x512.png"
+          alt="Traviska"
+          width={44}
+          height={44}
+          className="logo-img"
+        />
         <span className="logo-divider" />
         <span className="logo-text">TRAVISKA</span>
       </Link>
@@ -396,6 +401,27 @@ function Navbar() {
         id="traviska-nav-links"
         className={`nav-links ${menuOpen ? "open" : ""}`}
       >
+        {menuOpen && (
+          <div className="mobile-search-bar">
+            <Search size={17} className="nav-search-icon" />
+            <input
+              type="text"
+              placeholder="Search destinations..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={handleSearchKeyDown}
+              className="nav-search-input"
+            />
+            <button
+              type="button"
+              className="nav-search-btn"
+              onClick={handleSearch}
+            >
+              Search <ChevronRight size={15} />
+            </button>
+          </div>
+        )}
+
         <Link
           to="/"
           className={location.pathname === "/" ? "nav-active" : ""}
@@ -549,28 +575,6 @@ function Navbar() {
           </div>
         )}
       </div>
-
-      {/* MOBILE SEARCH - visible in mobile menu */}
-      {menuOpen && (
-        <div className="mobile-search-bar">
-          <Search size={18} className="nav-search-icon" />
-          <input
-            type="text"
-            placeholder="Search destinations..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={handleSearchKeyDown}
-            className="nav-search-input"
-          />
-          <button
-            type="button"
-            className="nav-search-btn"
-            onClick={handleSearch}
-          >
-            Search <ChevronRight size={16} />
-          </button>
-        </div>
-      )}
     </nav>
   );
 }

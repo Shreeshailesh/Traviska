@@ -179,6 +179,15 @@ module.exports = function customerCheckoutRoutes({ authMiddleware }) {
             message: `Please provide a valid name and age for Traveller ${i + 1}.`,
           });
         }
+        if (i === 0 && tAge < 18) {
+          return res.status(400).json({
+            success: false,
+            message:
+              normalizedTravellers.length === 1
+                ? "Solo travellers must be 18 years or older. Travellers under 18 must be accompanied by an adult (18+) primary traveller."
+                : "Primary traveller (Traveller 1) must be 18 years or older. Travellers under 18 can only be added as accompanying travellers.",
+          });
+        }
       }
 
       // Validate pickup location against Admin-configured trip pickups

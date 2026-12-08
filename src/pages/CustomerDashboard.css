@@ -1606,8 +1606,8 @@
 @media (max-width: 900px) {
   /* Hero section with original dashboard-bg adjusted for mobile */
   .dashboard-hero {
-    min-height: 420px;
-    padding: 95px 20px 65px;
+    min-height: 360px;
+    padding: 92px 18px 54px;
     background-image: 
       linear-gradient(to right, rgba(10, 36, 18, 0.88) 0%, rgba(10, 36, 18, 0.6) 45%, rgba(10, 36, 18, 0.15) 85%),
       url("../assets/dashboard-bg.jpg");
@@ -1700,16 +1700,28 @@
 
   /* Card 1: User Profile Badge (Left Column) */
   .dash-card-user {
-    padding: 18px 10px 14px;
-    border-radius: 20px;
+    padding: 16px 16px 14px;
+    border-radius: 18px;
     justify-content: center;
   }
 
-  .dash-avatar-container {
-    width: 72px;
-    height: 72px;
-    border-width: 3px;
+  .dash-user-top-tag {
     margin-bottom: 10px;
+  }
+
+  .dash-user-center {
+    margin: 0 0 12px;
+  }
+
+  .dash-avatar-container {
+    width: 64px;
+    height: 64px;
+    border-width: 2.5px;
+    margin-bottom: 8px;
+  }
+
+  .dash-user-ledger-cell {
+    padding: 8px 10px;
   }
 
   .dash-avatar-edit-btn {
@@ -1782,8 +1794,17 @@
   }
 
   .dash-profile-row {
-    padding: 10px 12px;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    border-bottom: 1px solid #eef2ec;
+    padding: 11px 2px;
     gap: 8px;
+  }
+
+  .dash-profile-row:last-child {
+    border-bottom: none;
+    padding-bottom: 4px;
   }
 
   .dash-row-left {
@@ -1842,8 +1863,20 @@
   /* Card 3: Expeditions (Row 2, Full Width!) */
   .dash-card-bookings {
     grid-column: 1 / -1;
-    padding: 20px 16px;
-    border-radius: 20px;
+    padding: 18px 14px;
+    border-radius: 18px;
+  }
+
+  .dash-filter-strip {
+    padding: 4px;
+    gap: 4px;
+    scroll-padding-inline: 8px;
+  }
+
+  .dash-filter-pill {
+    flex: 0 0 auto;
+    padding: 6px 11px;
+    font-size: 11.5px;
   }
 
   .dash-empty-bookings {
@@ -1871,38 +1904,30 @@
   }
 
   /* =========================================================
-     RIBBON BAR on Mobile:
-     Row 1: Discover, Manage, Update (3 items)
-     Row 2: Get, Exclusive (2 items)
+     RIBBON BAR on Mobile: Clean horizontal swipe strip
      ========================================================= */
   .dash-ribbon {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
     align-items: center;
-    justify-content: space-between;
-    gap: 14px 8px;
-    padding: 16px 14px;
-    border-radius: 20px;
-    margin-bottom: 20px;
+    justify-content: flex-start;
+    gap: 18px;
+    padding: 14px 16px;
+    border-radius: 18px;
+    margin-bottom: 18px;
+  }
+
+  .dash-ribbon::-webkit-scrollbar {
+    display: none;
   }
 
   .dash-ribbon-item {
+    flex: 0 0 auto;
     gap: 8px;
-  }
-
-  /* First 3 items take approx 28% each in Row 1 */
-  .dash-ribbon-item:nth-of-type(1),
-  .dash-ribbon-item:nth-of-type(2),
-  .dash-ribbon-item:nth-of-type(3) {
-    flex: 1 1 28%;
-    min-width: 85px;
-  }
-
-  /* Next 2 items take approx 42% each in Row 2 */
-  .dash-ribbon-item:nth-of-type(4),
-  .dash-ribbon-item:nth-of-type(5) {
-    flex: 1 1 42%;
-    min-width: 120px;
+    white-space: nowrap;
   }
 
   .dash-ribbon-icon {

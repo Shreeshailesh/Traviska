@@ -1928,6 +1928,287 @@ app.post(
   }
 );
 
+// Admin: create a private trip booking (hidden from public catalog, direct scanner/UPI/bank/cash payments & refunds)
+app.post(
+  "/admin/private-bookings",
+  authMiddleware,
+  adminMiddleware,
+  async (req, res) => {
+    const {
+      name,
+      email,
+      phone,
+      tripTitle,
+      location,
+      duration,
+      departureDate,
+      totalAmount,
+      travellers,
+      requests,
+      paymentMethod,
+      paymentReference,
+      paymentConfirmed,
+      travellerDetails,
+      pickupLocation,
+      paymentOption,
+      partialPaidAmount,
+      whatsappGroupLink,
+      captainId,
+    } = req.body;
+
+    const count = Number(travellers);
+    const parsedTotalAmount = Math.round(Number(totalAmount));
+    const trimmedTitle = String(tripTitle || "").trim();
+    const parsedDate = departureDate ? new Date(departureDate) : null;
+
+    if (
+      !name?.trim() ||
+      !email?.trim() ||
+      !phone?.trim() ||
+      !trimmedTitle ||
+      !parsedDate ||
+      Number.isNaN(parsedDate.getTime()) ||
+      !Number.isFinite(parsedTotalAmount) ||
+      parsedTotalAmount <= 0 ||
+      !Number.isSafeInteger(count) ||
+      count < 1 ||
+      !["UPI", "Bank Transfer", "Cash"].includes(paymentMethod) ||
+      typeof paymentConfirmed !== "boolean"
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Please fill all required private trip and customer details",
+      });
+    }
+
+    if (
+      paymentConfirmed &&
+      paymentMethod !== "Cash" &&
+      !String(paymentReference || "").trim()
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Payment / Scanner UTR reference is required",
+      });
+    }
+
+    const session = await mongoose.startSession();
+
+    try {
+      session.startTransaction();
+
+      const perPersonPrice = Math.max(1, Math.round(parsedTotalAmount / count));
+      const trimmedLocation = String(location || "").trim() || trimmedTitle;
+      const trimmedDuration = String(duration || "").trim() || "Custom";
+      const trimmedPickup = String(pickupLocation || "").trim();
+      const trimmedGroupLink = String(whatsappGroupLink || "").trim();
+
+      const privateTrip = new Trip({
+        title: trimmedTitle,
+        location: trimmedLocation,
+        duration: trimmedDuration,
+        price: perPersonPrice,
+        description: `Private custom trip for ${name.trim()}`,
+        tripCategory: "customised",
+        isPrivate: true,
+      });
+      await privateTrip.save({ session });
+
+      const validCaptainId =
+        captainId && mongoose.isValidObjectId(captainId) ? captainId : null;
+
+      const privateSlot = new TripSlot({
+        trip: privateTrip._id,
+        date: parsedDate,
+        totalSlots: count,
+        bookedSlots: paymentConfirmed ? count : 0,
+        isClosed: false,
+        whatsappGroupLink: trimmedGroupLink,
+        ...(validCaptainId
+          ? {
+              assignedCaptain: validCaptainId,
+              assignedCaptains: [
+                {
+                  captain: validCaptainId,
+                  role: "Head Captain",
+                  assignedAt: new Date(),
+                },
+              ],
+            }
+          : {}),
+      });
+      await privateSlot.save({ session });
+
+      if (validCaptainId) {
+        const assignment = new CaptainAssignment({
+          slotId: privateSlot._id,
+          tripId: privateTrip._id,
+          captainId: validCaptainId,
+          slot: privateSlot._id,
+          trip: privateTrip._id,
+          captain: validCaptainId,
+          role: "Head Captain",
+          status: "Assigned",
+          assignedBy: req.currentUser?.email || "Admin",
+          notes: "Assigned during private trip creation",
+        });
+        await assignment.save({ session });
+      }
+
+      const normalizedCustomerEmail = String(email || "").trim().toLowerCase();
+      const matchedCustomer = normalizedCustomerEmail
+        ? await User.findOne({
+            role: "customer",
+            email: new RegExp(
+              `^${normalizedCustomerEmail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+              "i"
+            ),
+          })
+            .select("_id")
+            .session(session)
+        : null;
+
+      const isAdminPartial =
+        paymentConfirmed &&
+        String(paymentOption || "full").toLowerCase() === "partial" &&
+        parsedTotalAmount > 1;
+      const computedPaidAmount = !paymentConfirmed
+        ? 0
+        : isAdminPartial
+          ? Math.min(
+              parsedTotalAmount - 1,
+              Math.max(1, Math.round(Number(partialPaidAmount) || parsedTotalAmount * 0.5))
+            )
+          : parsedTotalAmount;
+      const computedOutstanding = !paymentConfirmed
+        ? parsedTotalAmount
+        : Math.max(0, parsedTotalAmount - computedPaidAmount);
+
+      const booking = new Booking({
+        customerId: matchedCustomer ? matchedCustomer._id : null,
+        name: name.trim(),
+        email: normalizedCustomerEmail || String(email || "").trim(),
+        phone: phone.trim(),
+        trip: {
+          title: privateTrip.title,
+          location: privateTrip.location,
+          duration: privateTrip.duration,
+          price: privateTrip.price,
+          image: privateTrip.image || "",
+          description: privateTrip.description,
+        },
+        slotId: privateSlot._id,
+        date: privateSlot.date,
+        pickupLocation: trimmedPickup,
+        pickupDetails: {
+          name: trimmedPickup,
+          address: "",
+          landmark: "",
+          pickupTime: "",
+          googleMapsUrl: "",
+        },
+        bookingCode: `TVK${Math.floor(1000 + Math.random() * 9000)}`,
+        travellers: count,
+        travellerDetails: Array.isArray(travellerDetails) ? travellerDetails : [],
+        requests: String(requests || ""),
+        total: parsedTotalAmount,
+        bookingSource: "Admin",
+        isPrivateTrip: true,
+        paymentMethod,
+        paymentReference: String(paymentReference || "").trim(),
+        paymentReferenceKey:
+          paymentConfirmed && paymentMethod !== "Cash"
+            ? `${paymentMethod}:${String(paymentReference).trim().toUpperCase()}`
+            : undefined,
+        paymentPlan: isAdminPartial ? "Partial" : "Full",
+        paidAmount: computedPaidAmount,
+        outstandingAmount: computedOutstanding,
+        bookingPaymentState: !paymentConfirmed
+          ? "Unpaid"
+          : isAdminPartial && computedOutstanding > 0
+            ? "Partially Paid"
+            : "Fully Paid",
+        paymentStatus: !paymentConfirmed
+          ? "Pending"
+          : isAdminPartial && computedOutstanding > 0
+            ? "Pending"
+            : "Paid",
+        status: paymentConfirmed ? "Confirmed" : "Pending",
+        whatsappOptIn: Boolean(req.body.whatsappOptIn),
+        whatsappOptInAt: req.body.whatsappOptIn ? new Date() : null,
+        whatsappOptInSource: req.body.whatsappOptIn ? "admin_private_booking" : "",
+      });
+
+      await booking.save({ session });
+      await session.commitTransaction();
+
+      let manualPaymentEvent = null;
+      if (paymentConfirmed) {
+        try {
+          const isProdEnv = process.env.NODE_ENV === "production";
+          manualPaymentEvent = await PaymentEvent.create({
+            eventId: `MANUAL_PAY_${booking._id}`,
+            environment: isProdEnv ? "live" : "test",
+            isSimulated: !isProdEnv,
+            bookingId: booking._id,
+            bookingCode: booking.bookingCode || "",
+            provider: "admin_manual",
+            providerPaymentId:
+              booking.paymentReference || `PVT_${String(booking._id).slice(-8).toUpperCase()}`,
+            paymentType: isAdminPartial ? "Advance" : "Full",
+            paymentMethod: booking.paymentMethod || "UPI",
+            amountPaise: Math.round(computedPaidAmount * 100),
+            currency: "INR",
+            status: "succeeded",
+            verified: true,
+            notes: isAdminPartial
+              ? `Private trip direct advance (${booking.paymentMethod || "UPI"})`
+              : `Private trip direct full payment (${booking.paymentMethod || "UPI"})`,
+            occurredAt: new Date(),
+            createdBy: req.currentUser?._id || null,
+          });
+        } catch {}
+      }
+
+      const invoiceHook = paymentConfirmed
+        ? await issueInvoiceAndNotifyForBooking({
+            booking,
+            currentUser: req.currentUser,
+            origin: req.headers.origin,
+            paymentEvent: manualPaymentEvent,
+            allowPartial: true,
+          })
+        : null;
+
+      return res.status(201).json({
+        success: true,
+        message: "Private trip booking created successfully",
+        booking,
+        invoice: invoiceHook?.invoice || null,
+        emailResult: invoiceHook?.emailResult || null,
+        whatsappPreview: invoiceHook?.whatsappPreview || null,
+      });
+    } catch (err) {
+      if (session.inTransaction()) {
+        await session.abortTransaction();
+      }
+      console.error("Private trip booking failed:", err);
+      if (err.code === 11000) {
+        return res.status(409).json({
+          success: false,
+          message: "This payment reference has already been used",
+        });
+      }
+      return res.status(500).json({
+        success: false,
+        message: "Failed to create private trip booking",
+      });
+    } finally {
+      await session.endSession();
+    }
+  }
+);
+
 // Admin: record an offline payment and confirm a pending booking
 app.put(
   "/admin/bookings/:id/record-payment",
@@ -2387,6 +2668,7 @@ app.get("/sitemap.xml", async (req, res) => {
   try {
     const baseUrl = "https://traviska.com";
     const trips = await Trip.find({
+      isPrivate: { $ne: true },
       title: { $exists: true, $type: "string", $ne: "" },
       price: { $exists: true, $type: "number", $gt: 0 },
     })
@@ -2442,7 +2724,7 @@ app.get("/sitemap.xml", async (req, res) => {
 
 app.get("/trips", async (req, res) => {
   try {
-    const trips = await Trip.find().sort({ createdAt: -1 }).lean();
+    const trips = await Trip.find({ isPrivate: { $ne: true } }).sort({ createdAt: -1 }).lean();
 
     res.setHeader("Cache-Control", "public, max-age=60, stale-while-revalidate=300");
     res.json(trips);
@@ -2461,7 +2743,7 @@ app.get("/trips/:id", async (req, res) => {
   try {
     const trip = await Trip.findById(req.params.id).lean();
 
-    if (!trip) {
+    if (!trip || trip.isPrivate) {
       return res.status(404).json({
         success: false,
         message: "Trip not found",

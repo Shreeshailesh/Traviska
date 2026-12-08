@@ -77,6 +77,11 @@ slotId: {
   default: "Online",
 },
 
+isPrivateTrip: {
+  type: Boolean,
+  default: false,
+},
+
 enquiryId: {
   type: mongoose.Schema.Types.ObjectId,
   ref: "Enquiry",

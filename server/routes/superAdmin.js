@@ -107,8 +107,16 @@ module.exports = function superAdminRoutes({ authMiddleware, superAdminMiddlewar
       const effectiveTotalLeads = effectiveNew + effectiveInProgress + effectiveProposal + effectiveConfirmed + effectiveLost;
 
       // Calculate real collected revenue from verified, non-simulated paid bookings
+      const rawGranularity = String(req.query.revenueGranularity || "month").toLowerCase();
+      const revenueGranularity = ["date", "week", "month"].includes(rawGranularity) ? rawGranularity : "month";
+      const startDateParam = req.query.startDate ? String(req.query.startDate).trim() : "";
+      const endDateParam = req.query.endDate ? String(req.query.endDate).trim() : "";
+
+      const startBoundary = startDateParam ? new Date(`${startDateParam}T00:00:00.000+05:30`) : null;
+      const endBoundary = endDateParam ? new Date(`${endDateParam}T23:59:59.999+05:30`) : null;
+
       const paidBookings = await Booking.find({
-        paymentStatus: "Paid",
+        $or: [{ paymentStatus: "Paid" }, { paidAmount: { $gt: 0 } }],
         status: { $ne: "Cancelled" },
         isSimulated: { $ne: true },
         bookingCode: { $not: /^SIM-/i },
@@ -116,12 +124,126 @@ module.exports = function superAdminRoutes({ authMiddleware, superAdminMiddlewar
       }).lean();
 
       let totalCollectedRevenue = 0;
-      for (const b of paidBookings) {
-        const amt = Number.isFinite(Number(b.amountPaid)) && b.amountPaid !== undefined && b.amountPaid !== null
-          ? Number(b.amountPaid)
-          : Number(b.total) || 0;
-        totalCollectedRevenue += amt;
+      let filteredRevenue = 0;
+      let filteredBookingsCount = 0;
+      const bucketMap = new Map();
+
+      const getBucketInfo = (dt) => {
+        const d = new Date(dt);
+        if (Number.isNaN(d.getTime())) return null;
+        // Convert to IST components
+        const istStr = d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }); // YYYY-MM-DD
+        const [yr, mo, dy] = istStr.split("-").map(Number);
+
+        if (revenueGranularity === "date") {
+          const label = new Date(Date.UTC(yr, mo - 1, dy)).toLocaleDateString("en-IN", {
+            day: "2-digit",
+            month: "short",
+            timeZone: "UTC",
+          });
+          return { key: istStr, label };
+        }
+        if (revenueGranularity === "week") {
+          const utcDate = new Date(Date.UTC(yr, mo - 1, dy));
+          const dayOfWeek = utcDate.getUTCDay(); // 0=Sun..6=Sat
+          const diffToMon = (dayOfWeek + 6) % 7;
+          const monday = new Date(utcDate);
+          monday.setUTCDate(utcDate.getUTCDate() - diffToMon);
+          const key = monday.toISOString().slice(0, 10);
+          const label = `Wk ${monday.toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "UTC" })}`;
+          return { key, label };
+        }
+        const key = `${yr}-${String(mo).padStart(2, "0")}`;
+        const label = new Date(Date.UTC(yr, mo - 1, 1)).toLocaleDateString("en-IN", {
+          month: "short",
+          year: "2-digit",
+          timeZone: "UTC",
+        });
+        return { key, label };
+      };
+
+      // Pre-seed continuous buckets (both for explicit date ranges and default windows) so the graph always renders
+      const seedStart = startBoundary && !Number.isNaN(startBoundary.getTime()) ? startBoundary : null;
+      const seedEnd = endBoundary && !Number.isNaN(endBoundary.getTime()) ? endBoundary : null;
+      if (seedStart && seedEnd && seedStart <= seedEnd) {
+        const diffDays = Math.min(31, Math.ceil((seedEnd.getTime() - seedStart.getTime()) / 86400000));
+        if (revenueGranularity === "date") {
+          for (let i = 0; i <= diffDays; i += 1) {
+            const d = new Date(seedStart.getTime() + i * 86400000);
+            const info = getBucketInfo(d);
+            if (info && !bucketMap.has(info.key)) bucketMap.set(info.key, { ...info, revenue: 0, bookings: 0 });
+          }
+        } else if (revenueGranularity === "week") {
+          for (let i = 0; i <= diffDays; i += 7) {
+            const d = new Date(seedStart.getTime() + i * 86400000);
+            const info = getBucketInfo(d);
+            if (info && !bucketMap.has(info.key)) bucketMap.set(info.key, { ...info, revenue: 0, bookings: 0 });
+          }
+          const endInfo = getBucketInfo(seedEnd);
+          if (endInfo && !bucketMap.has(endInfo.key)) bucketMap.set(endInfo.key, { ...endInfo, revenue: 0, bookings: 0 });
+        } else {
+          const cur = new Date(seedStart);
+          for (let guard = 0; guard < 12 && cur <= seedEnd; guard += 1) {
+            const info = getBucketInfo(cur);
+            if (info && !bucketMap.has(info.key)) bucketMap.set(info.key, { ...info, revenue: 0, bookings: 0 });
+            cur.setMonth(cur.getMonth() + 1);
+          }
+          const endInfo = getBucketInfo(seedEnd);
+          if (endInfo && !bucketMap.has(endInfo.key)) bucketMap.set(endInfo.key, { ...endInfo, revenue: 0, bookings: 0 });
+        }
+      } else if (!seedStart && !seedEnd) {
+        const now = new Date();
+        const istToday = now.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+        const [ny, nm, nd] = istToday.split("-").map(Number);
+        if (revenueGranularity === "date") {
+          for (let i = 13; i >= 0; i -= 1) {
+            const d = new Date(Date.UTC(ny, nm - 1, nd - i));
+            const info = getBucketInfo(d);
+            if (info && !bucketMap.has(info.key)) bucketMap.set(info.key, { ...info, revenue: 0, bookings: 0 });
+          }
+        } else if (revenueGranularity === "week") {
+          for (let i = 7; i >= 0; i -= 1) {
+            const d = new Date(Date.UTC(ny, nm - 1, nd - i * 7));
+            const info = getBucketInfo(d);
+            if (info && !bucketMap.has(info.key)) bucketMap.set(info.key, { ...info, revenue: 0, bookings: 0 });
+          }
+        } else {
+          for (let i = 5; i >= 0; i -= 1) {
+            const d = new Date(Date.UTC(ny, nm - 1 - i, 1));
+            const info = getBucketInfo(d);
+            if (info && !bucketMap.has(info.key)) bucketMap.set(info.key, { ...info, revenue: 0, bookings: 0 });
+          }
+        }
       }
+
+      for (const b of paidBookings) {
+        const amt =
+          Number.isFinite(Number(b.paidAmount)) && b.paidAmount !== undefined && b.paidAmount !== null && Number(b.paidAmount) > 0
+            ? Number(b.paidAmount)
+            : Number.isFinite(Number(b.amountPaid)) && b.amountPaid !== undefined && b.amountPaid !== null
+              ? Number(b.amountPaid)
+              : Number(b.total) || 0;
+        totalCollectedRevenue += amt;
+
+        const bookingTime = new Date(b.createdAt || b.date || Date.now());
+        if (startBoundary && !Number.isNaN(startBoundary.getTime()) && bookingTime < startBoundary) continue;
+        if (endBoundary && !Number.isNaN(endBoundary.getTime()) && bookingTime > endBoundary) continue;
+
+        filteredRevenue += amt;
+        filteredBookingsCount += 1;
+
+        const info = getBucketInfo(bookingTime);
+        if (info) {
+          if (!bucketMap.has(info.key)) {
+            bucketMap.set(info.key, { ...info, revenue: 0, bookings: 0 });
+          }
+          const entry = bucketMap.get(info.key);
+          entry.revenue += amt;
+          entry.bookings += 1;
+        }
+      }
+
+      const revenueSeries = Array.from(bucketMap.values()).sort((a, b) => a.key.localeCompare(b.key));
 
       const emailAccounts = staffMembers + pendingInvites;
 
@@ -237,6 +359,15 @@ module.exports = function superAdminRoutes({ authMiddleware, superAdminMiddlewar
           dealsThisMonth: "₹12,99,000",
           collectedRevenue: totalCollectedRevenue,
           collectedRevenueFormatted: `₹${totalCollectedRevenue.toLocaleString("en-IN")}`,
+        },
+        revenueAnalytics: {
+          granularity: revenueGranularity,
+          startDate: startDateParam,
+          endDate: endDateParam,
+          totalRevenue: filteredRevenue,
+          totalRevenueFormatted: `₹${filteredRevenue.toLocaleString("en-IN")}`,
+          bookingsCount: filteredBookingsCount,
+          series: revenueSeries,
         },
         pipelineOverview: {
           total: effectiveTotalLeads,

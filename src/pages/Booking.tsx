@@ -609,8 +609,16 @@ function Booking() {
         alert(`Please enter full name for Traveller ${i + 1}`);
         return;
       }
-      if (!t.age || !t.age.trim() || isNaN(Number(t.age)) || Number(t.age) < 1) {
+      if (!t.age || !t.age.trim() || isNaN(Number(t.age)) || Number(t.age) < 1 || Number(t.age) > 120) {
         alert(`Please enter a valid age for Traveller ${i + 1}`);
+        return;
+      }
+      if (i === 0 && Number(t.age) < 18) {
+        alert(
+          travellerDetails.length === 1
+            ? "A solo traveller must be 18 years or older. Travellers under 18 can only be booked when accompanied by an adult (18+) as the primary traveller."
+            : "The primary traveller (Traveller 1) must be 18 years or older. Travellers under 18 can be added as accompanying travellers."
+        );
         return;
       }
     }
@@ -986,7 +994,7 @@ function Booking() {
                       <Phone size={17} className="field-icon" />
                       <input
                         type="tel"
-                        placeholder="Enter your phone number"
+                        placeholder="Mobile number"
                         value={phone}
                         onChange={(e) => handlePrimaryPhoneChange(e.target.value)}
                       />
@@ -1145,21 +1153,39 @@ function Booking() {
                               {/* Age Input */}
                               <div className="booking-field-group">
                                 <label className="booking-field-label">
-                                  Age <span className="req">*</span>
+                                  Age {index === 0 ? "(18+)" : ""} <span className="req">*</span>
                                 </label>
                                 <div className="input-with-icon">
                                   <Calendar size={17} className="field-icon" />
                                   <input
                                     type="number"
-                                    min="1"
+                                    min={index === 0 ? 18 : 1}
                                     max="120"
-                                    placeholder="Enter age"
+                                    placeholder={index === 0 ? "18 or above" : "Enter age"}
                                     value={traveller.age}
                                     onChange={(e) =>
                                       handleAgeChange(index, e.target.value)
                                     }
                                   />
                                 </div>
+                                {index === 0 &&
+                                  traveller.age.trim() !== "" &&
+                                  !isNaN(Number(traveller.age)) &&
+                                  Number(traveller.age) < 18 && (
+                                    <p
+                                      style={{
+                                        margin: "6px 0 0",
+                                        fontSize: "12.5px",
+                                        color: "#c62828",
+                                        fontWeight: 500,
+                                        lineHeight: 1.4,
+                                      }}
+                                    >
+                                      {travellerDetails.length === 1
+                                        ? "Solo travellers must be 18 or older. To book for someone under 18, add an adult (18+) as Traveller 1."
+                                        : "Primary traveller (Traveller 1) must be 18 or older. Minors (under 18) can be added as accompanying travellers."}
+                                    </p>
+                                  )}
                               </div>
                             </div>
                           </div>
@@ -1493,7 +1519,7 @@ function Booking() {
                       <input
                         type="text"
                         className="coupon-text-input"
-                        placeholder="Enter coupon code (e.g. EXPLORE500)"
+                        placeholder="Enter coupon code"
                         value={couponInput}
                         onChange={(e) => {
                           setCouponInput(e.target.value.toUpperCase());

@@ -28,6 +28,7 @@ import {
   Copy,
   Share2,
   CreditCard,
+  Pencil,
 } from "lucide-react";
 
 import { API_BASE_URL } from "../../api";
@@ -145,6 +146,7 @@ export const Bookings: React.FC = () => {
 
   // Trips & overview state
   const [trips, setTrips] = useState<TripPackage[]>([]);
+  const [tripSectionTab, setTripSectionTab] = useState<"catalog" | "private">("catalog");
   const [selectedTripId, setSelectedTripId] = useState<string>("");
   const [selectedSlotId, setSelectedSlotId] = useState<string>("");
   const [tripsLoading, setTripsLoading] = useState<boolean>(true);
@@ -173,6 +175,20 @@ export const Bookings: React.FC = () => {
   const [viewingBooking, setViewingBooking] = useState<BookingItem | null>(null);
   const [paymentCollectionBookingId, setPaymentCollectionBookingId] = useState<string | null>(null);
   const [rescheduleBooking, setRescheduleBooking] = useState<BookingItem | null>(null);
+  const [privateRescheduleDate, setPrivateRescheduleDate] = useState<string>("");
+  const [privateReschedulePlace, setPrivateReschedulePlace] = useState<string>("");
+  const [privateRescheduleExtra, setPrivateRescheduleExtra] = useState<string>("");
+  const [privateReschedulePayMethod, setPrivateReschedulePayMethod] = useState<"UPI" | "Bank Transfer" | "Cash">("UPI");
+  const [privateReschedulePayRef, setPrivateReschedulePayRef] = useState<string>("");
+  const [addTravellersBooking, setAddTravellersBooking] = useState<BookingItem | null>(null);
+  const [addTravellersCount, setAddTravellersCount] = useState<number>(1);
+  const [addTravellersList, setAddTravellersList] = useState<
+    Array<{ name: string; phone: string; gender: "Male" | "Female" | "Other"; age: string }>
+  >([{ name: "", phone: "", gender: "Male", age: "25" }]);
+  const [addTravellersExtra, setAddTravellersExtra] = useState<string>("");
+  const [addTravellersPayMethod, setAddTravellersPayMethod] = useState<"UPI" | "Bank Transfer" | "Cash">("UPI");
+  const [addTravellersPayRef, setAddTravellersPayRef] = useState<string>("");
+  const [addingTravellersSubmitting, setAddingTravellersSubmitting] = useState<boolean>(false);
   const [targetRescheduleSlotId, setTargetRescheduleSlotId] = useState<string>("");
   const [rescheduleReason, setRescheduleReason] = useState<string>("Customer requested date change");
   const [reschedulingSubmitting, setReschedulingSubmitting] = useState<boolean>(false);
@@ -184,6 +200,23 @@ export const Bookings: React.FC = () => {
 
   // Manual Add Booking Drawer State
   const [isAddDrawerOpen, setIsAddDrawerOpen] = useState(searchParams.get("action") === "new");
+  const [manualBookingMode, setManualBookingMode] = useState<"catalog" | "private">("catalog");
+  const [privateTripTitle, setPrivateTripTitle] = useState("");
+  const [privateLocation, setPrivateLocation] = useState("");
+  const [privateDuration, setPrivateDuration] = useState("2D / 1N");
+  const [privateDepartureDate, setPrivateDepartureDate] = useState("");
+  const [privateTotalAmount, setPrivateTotalAmount] = useState("");
+  const [privateWhatsappGroupLink, setPrivateWhatsappGroupLink] = useState("");
+  const [privateCaptainId, setPrivateCaptainId] = useState("");
+  const [availableCaptains, setAvailableCaptains] = useState<Array<{ _id: string; name: string; phone?: string }>>([]);
+  const [createdBookingSummary, setCreatedBookingSummary] = useState<{
+    isPrivate: boolean;
+    bookingCode?: string;
+    tripTitle?: string;
+    invoiceNumber?: string;
+    emailStatus?: string;
+    waStatus?: string;
+  } | null>(null);
   const [manualCustomerName, setManualCustomerName] = useState("");
   const [manualCustomerPhone, setManualCustomerPhone] = useState("");
   const [manualCustomerEmail, setManualCustomerEmail] = useState("");
@@ -218,6 +251,9 @@ export const Bookings: React.FC = () => {
   const [savingBroadcastLink, setSavingBroadcastLink] = useState<boolean>(false);
   const [metaBroadcasting, setMetaBroadcasting] = useState<boolean>(false);
   const [metaBroadcastSummary, setMetaBroadcastSummary] = useState<string | null>(null);
+  const [editingRecipientId, setEditingRecipientId] = useState<string | null>(null);
+  const [editingRecipientPhone, setEditingRecipientPhone] = useState<string>("");
+  const [savingRecipientPhone, setSavingRecipientPhone] = useState<boolean>(false);
   const [broadcastSentIds, setBroadcastSentIds] = useState<string[]>([]);
   const [broadcastCurrentIndex, setBroadcastCurrentIndex] = useState<number>(0);
   const [isBroadcastActive, setIsBroadcastActive] = useState<boolean>(false);
@@ -286,8 +322,10 @@ export const Bookings: React.FC = () => {
         if (loadedTrips.length > 0) {
           const currentExists = loadedTrips.some((t) => t._id === selectedTripId);
           if (!selectedTripId || !currentExists) {
-            // Pick first trip (backend returns trips sorted by latest bookings and activity)
-            const initialTrip = loadedTrips[0];
+            const initialTrip =
+              (tripSectionTab === "private"
+                ? loadedTrips.find((t: any) => Boolean(t.isPrivate))
+                : loadedTrips.find((t: any) => !t.isPrivate)) || loadedTrips[0];
             setSelectedTripId(initialTrip._id);
             setSelectedSlotId("all");
           }
@@ -313,6 +351,12 @@ export const Bookings: React.FC = () => {
       };
 
       if (viewMode === "trip-wise") {
+        if (!selectedTripId) {
+          setBookings([]);
+          setTabCounts({ booked: 0, partiallyPaid: 0, rescheduled: 0, cancelled: 0, total: 0 });
+          setBookingsLoading(false);
+          return;
+        }
         if (selectedSlotId && selectedSlotId !== "all") {
           params.slotId = selectedSlotId;
         } else if (selectedTripId) {
@@ -367,16 +411,27 @@ export const Bookings: React.FC = () => {
     }
   };
 
+  const catalogTrips = useMemo(() => trips.filter((t: any) => !t.isPrivate), [trips]);
+  const privateTrips = useMemo(() => trips.filter((t: any) => Boolean(t.isPrivate)), [trips]);
+
   // Filtered trips list for left panel search
   const filteredTrips = useMemo(() => {
-    if (!tripSearch.trim()) return trips;
+    const base = tripSectionTab === "private" ? privateTrips : catalogTrips;
+    if (!tripSearch.trim()) return base;
     const q = tripSearch.toLowerCase();
-    return trips.filter(
+    return base.filter(
       (t) =>
         t.title.toLowerCase().includes(q) ||
         t.location.toLowerCase().includes(q)
     );
-  }, [trips, tripSearch]);
+  }, [tripSectionTab, privateTrips, catalogTrips, tripSearch]);
+
+  useEffect(() => {
+    if (viewMode !== "trip-wise" || !tripSearch.trim()) return;
+    if (filteredTrips.length > 0 && !filteredTrips.some((t) => t._id === selectedTripId)) {
+      handleSelectTrip(filteredTrips[0]);
+    }
+  }, [tripSearch, filteredTrips, viewMode, selectedTripId]);
 
   // Paginated trips in sidebar
   const paginatedTrips = useMemo(() => {
@@ -398,30 +453,55 @@ export const Bookings: React.FC = () => {
 
   // Reschedule submission
   const handleConfirmReschedule = async () => {
-    if (!rescheduleBooking || !targetRescheduleSlotId) {
-      alert("Please select a target departure slot");
+    if (!rescheduleBooking) return;
+    const isPrivate =
+      Boolean((rescheduleBooking as any)?.isPrivateTrip) || Boolean((selectedTrip as any)?.isPrivate);
+
+    if (isPrivate) {
+      if (!privateRescheduleDate) {
+        alert("Please select a new departure date");
+        return;
+      }
+      const extraNum = Math.max(0, Math.round(Number(privateRescheduleExtra) || 0));
+      if (extraNum > 0 && privateReschedulePayMethod !== "Cash" && !privateReschedulePayRef.trim()) {
+        alert("Please enter the payment / UTR reference for the extra charge");
+        return;
+      }
+    } else if (!targetRescheduleSlotId) {
+      alert("Please select a new departure date");
       return;
     }
     setReschedulingSubmitting(true);
     const token = localStorage.getItem("token");
 
     try {
-      const endpoint = `${API_BASE_URL}/admin/bookings/${rescheduleBooking._id}/reschedule`;
-      const res = await axios.post(
-        endpoint,
-        {
-          newSlotId: targetRescheduleSlotId,
-          reason: rescheduleReason.trim(),
-        },
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        }
-      );
+      const endpoint = isPrivate
+        ? `${API_BASE_URL}/admin/bookings/${rescheduleBooking._id}/private-reschedule`
+        : `${API_BASE_URL}/admin/bookings/${rescheduleBooking._id}/reschedule`;
+      const payload = isPrivate
+        ? {
+            newDate: privateRescheduleDate,
+            reason: rescheduleReason.trim() || "Rescheduled by admin",
+            newPlace: privateReschedulePlace.trim() || rescheduleBooking.trip?.location || "",
+            extraCharge: Math.max(0, Math.round(Number(privateRescheduleExtra) || 0)),
+            paymentMethod: privateReschedulePayMethod,
+            paymentReference: privateReschedulePayRef.trim(),
+          }
+        : {
+            newSlotId: targetRescheduleSlotId,
+            reason: rescheduleReason.trim(),
+          };
+      const res = await axios.post(endpoint, payload, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
 
       if (res.data.success) {
         alert(res.data.message || "Booking rescheduled successfully!");
         setRescheduleBooking(null);
         setTargetRescheduleSlotId("");
+        setPrivateRescheduleDate("");
+        setPrivateRescheduleExtra("");
+        setPrivateReschedulePayRef("");
         if (res.data.targetTripId) {
           setSelectedTripId(res.data.targetTripId);
         }
@@ -437,6 +517,80 @@ export const Bookings: React.FC = () => {
       alert(err.response?.data?.message || "Failed to reschedule booking");
     } finally {
       setReschedulingSubmitting(false);
+    }
+  };
+
+  const openRescheduleModalForBooking = (b: BookingItem) => {
+    setRescheduleBooking(b);
+    if (selectedSlotId) setTargetRescheduleSlotId("");
+    setPrivateRescheduleDate("");
+    setPrivateReschedulePlace(b.trip?.location || "");
+    setPrivateRescheduleExtra("");
+    setPrivateReschedulePayMethod("UPI");
+    setPrivateReschedulePayRef("");
+  };
+
+  const openAddTravellersModalForBooking = (b: BookingItem) => {
+    setAddTravellersBooking(b);
+    setAddTravellersCount(1);
+    setAddTravellersList([{ name: "", phone: "", gender: "Male", age: "25" }]);
+    setAddTravellersExtra("");
+    setAddTravellersPayMethod("UPI");
+    setAddTravellersPayRef("");
+  };
+
+  useEffect(() => {
+    setAddTravellersList((prev) => {
+      const next = [...prev];
+      while (next.length < addTravellersCount) {
+        next.push({ name: "", phone: "", gender: "Male", age: "25" });
+      }
+      if (next.length > addTravellersCount) {
+        next.length = addTravellersCount;
+      }
+      return next;
+    });
+  }, [addTravellersCount]);
+
+  const handleConfirmAddTravellers = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!addTravellersBooking) return;
+    const listToSubmit = addTravellersList.slice(0, addTravellersCount);
+    for (let i = 0; i < listToSubmit.length; i += 1) {
+      if (!listToSubmit[i].name.trim()) {
+        alert(`Please enter full name for New Traveller ${i + 1}`);
+        return;
+      }
+    }
+    const extraNum = Math.max(0, Math.round(Number(addTravellersExtra) || 0));
+    if (extraNum > 0 && addTravellersPayMethod !== "Cash" && !addTravellersPayRef.trim()) {
+      alert("Please enter the payment / UTR reference for the extra charge");
+      return;
+    }
+
+    setAddingTravellersSubmitting(true);
+    const token = localStorage.getItem("token");
+    try {
+      const res = await axios.post(
+        `${API_BASE_URL}/admin/bookings/${addTravellersBooking._id}/add-travellers`,
+        {
+          newTravellers: listToSubmit,
+          extraAmount: extraNum,
+          paymentMethod: addTravellersPayMethod,
+          paymentReference: addTravellersPayRef.trim(),
+        },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (res.data?.success) {
+        alert(res.data.message || "Travellers added successfully!");
+        setAddTravellersBooking(null);
+        fetchOverview();
+        fetchBookingsList();
+      }
+    } catch (err: any) {
+      alert(err.response?.data?.message || "Failed to add travellers");
+    } finally {
+      setAddingTravellersSubmitting(false);
     }
   };
 
@@ -742,52 +896,154 @@ export const Bookings: React.FC = () => {
     }
   };
 
-  // Start sending to all customers
+  const broadcastRecipients = useMemo(() => {
+    const list: Array<{
+      recipientId: string;
+      name: string;
+      phone: string;
+      isLead: boolean;
+      travellerIndex?: number;
+      booking: BookingItem;
+    }> = [];
+    const normalizeLast10 = (p: string) => String(p || "").replace(/\D/g, "").slice(-10);
+    const seenPhones = new Set<string>();
+
+    broadcastCustomers.forEach((c) => {
+      const leadPhone = String(c.phone || "").trim();
+      const leadLast10 = normalizeLast10(leadPhone);
+      if (leadPhone) {
+        if (leadLast10) seenPhones.add(leadLast10);
+        list.push({
+          recipientId: c._id,
+          name: c.name,
+          phone: leadPhone,
+          isLead: true,
+          booking: c,
+        });
+      }
+
+      if (Array.isArray((c as any).travellerDetails)) {
+        (c as any).travellerDetails.forEach((t: any, idx: number) => {
+          const tPhone = String(t?.phone || "").trim();
+          const tLast10 = normalizeLast10(tPhone);
+          if (tPhone && tLast10 && !seenPhones.has(tLast10)) {
+            seenPhones.add(tLast10);
+            list.push({
+              recipientId: `${c._id}-t-${idx}`,
+              name: String(t?.name || c.name).trim(),
+              phone: tPhone,
+              isLead: false,
+              travellerIndex: idx,
+              booking: c,
+            });
+          }
+        });
+      }
+    });
+
+    return list;
+  }, [broadcastCustomers]);
+
+  const handleSaveRecipientPhone = async (
+    r: {
+      recipientId: string;
+      name: string;
+      phone: string;
+      isLead: boolean;
+      travellerIndex?: number;
+      booking: BookingItem;
+    },
+    sendAfterSave: boolean
+  ) => {
+    const cleanPhone = editingRecipientPhone.trim();
+    if (cleanPhone.replace(/\D/g, "").length < 10) {
+      setMetaBroadcastSummary("Please enter a valid 10-digit phone number.");
+      return;
+    }
+    setSavingRecipientPhone(true);
+    const token = localStorage.getItem("token") || localStorage.getItem("adminToken");
+    try {
+      const res = await axios.patch(
+        `${API_BASE_URL}/admin/bookings/${r.booking._id}/traveller-phone`,
+        {
+          isLead: r.isLead,
+          travellerIndex: r.travellerIndex,
+          phone: cleanPhone,
+        },
+        { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+      );
+      if (res.data?.booking) {
+        setBroadcastCustomers((prev) =>
+          prev.map((item) => (item._id === r.booking._id ? { ...item, ...res.data.booking } : item))
+        );
+      }
+      setEditingRecipientId(null);
+      setEditingRecipientPhone("");
+
+      if (sendAfterSave && broadcastLink.trim()) {
+        const sendRes = await axios.post(
+          `${API_BASE_URL}/admin/bookings/${r.booking._id}/send-group-link`,
+          {
+            phone: cleanPhone,
+            name: r.name,
+            groupLink: broadcastLink.trim(),
+          },
+          { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+        );
+        setMetaBroadcastSummary(sendRes.data?.message || `Group link sent to ${cleanPhone}`);
+        if (sendRes.data?.success) {
+          setBroadcastSentIds((prev) => (prev.includes(r.recipientId) ? prev : [...prev, r.recipientId]));
+        }
+      } else {
+        setMetaBroadcastSummary(`Updated ${r.name}'s number to ${cleanPhone}.`);
+      }
+    } catch (err: any) {
+      setMetaBroadcastSummary(err.response?.data?.message || "Failed to update phone number.");
+    } finally {
+      setSavingRecipientPhone(false);
+    }
+  };
+
+  // Start sending to all customers & co-travellers
   const handleStartBroadcast = async () => {
     if (!broadcastLink.trim()) {
       alert("Please enter the WhatsApp Group Joining Link first.");
       return;
     }
-    if (broadcastCustomers.length === 0) {
-      alert("No confirmed customers have booked this departure yet.");
+    if (broadcastRecipients.length === 0) {
+      alert("No confirmed travellers have booked this departure yet.");
       return;
     }
 
     // Auto-save link if needed
     await handleSaveBroadcastLink();
 
-    // If single customer, open directly with one click
-    if (broadcastCustomers.length === 1) {
-      const single = broadcastCustomers[0];
-      openWhatsAppChat(single, broadcastLink.trim());
-      setBroadcastSentIds([single._id]);
-      setIsBroadcastActive(true);
-      setBroadcastCurrentIndex(1);
-      return;
-    }
-
-    // If multiple customers, open the first one and show one-click step advance
-    const firstCustomer = broadcastCustomers[0];
-    openWhatsAppChat(firstCustomer, broadcastLink.trim());
-    setBroadcastSentIds([firstCustomer._id]);
+    const first = broadcastRecipients[0];
+    openWhatsAppChat({ ...first.booking, name: first.name, phone: first.phone }, broadcastLink.trim());
+    setBroadcastSentIds([first.recipientId]);
     setIsBroadcastActive(true);
     setBroadcastCurrentIndex(1);
   };
 
-  // Advance to next customer in queue
+  // Advance to next traveller in queue
   const handleSendNextCustomer = () => {
-    if (broadcastCurrentIndex >= broadcastCustomers.length) return;
-    const nextCustomer = broadcastCustomers[broadcastCurrentIndex];
-    openWhatsAppChat(nextCustomer, broadcastLink.trim());
-    setBroadcastSentIds((prev) => (prev.includes(nextCustomer._id) ? prev : [...prev, nextCustomer._id]));
+    if (broadcastCurrentIndex >= broadcastRecipients.length) return;
+    const nextRecipient = broadcastRecipients[broadcastCurrentIndex];
+    openWhatsAppChat(
+      { ...nextRecipient.booking, name: nextRecipient.name, phone: nextRecipient.phone },
+      broadcastLink.trim()
+    );
+    setBroadcastSentIds((prev) =>
+      prev.includes(nextRecipient.recipientId) ? prev : [...prev, nextRecipient.recipientId]
+    );
     setBroadcastCurrentIndex((prev) => prev + 1);
   };
 
-  // Copy all customer phone numbers
+  // Copy all customer & co-traveller phone numbers
   const handleCopyAllNumbers = () => {
-    const phones = broadcastCustomers
-      .map((c) => {
-        let p = (c.phone || "").replace(/[^0-9]/g, "");
+    const phones = broadcastRecipients
+      .map((r) => {
+        let p = (r.phone || "").replace(/[^0-9]/g, "");
         if (p.length === 10) p = `+91 ${p}`;
         return p;
       })
@@ -832,15 +1088,41 @@ export const Bookings: React.FC = () => {
   }, [manualTravellersCount]);
 
   // Manual booking submission
+  useEffect(() => {
+    if (!isAddDrawerOpen || manualBookingMode !== "private" || availableCaptains.length > 0) return;
+    const token = localStorage.getItem("token");
+    if (!token) return;
+    axios
+      .get(`${API_BASE_URL}/admin/operations/captains`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      .then((res) => {
+        if (Array.isArray(res.data?.captains)) {
+          setAvailableCaptains(res.data.captains);
+        }
+      })
+      .catch(() => {});
+  }, [isAddDrawerOpen, manualBookingMode, availableCaptains.length]);
+
   const handleCreateManualBooking = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!manualCustomerName.trim() || !manualCustomerPhone.trim() || !manualCustomerEmail.trim()) {
       alert("Customer name, phone, and email are required");
       return;
     }
-    if (!manualSlotId) {
+    if (manualBookingMode === "catalog" && !manualSlotId) {
       alert("Please select a valid trip departure slot");
       return;
+    }
+    if (manualBookingMode === "private") {
+      if (!privateTripTitle.trim() || !privateDepartureDate) {
+        alert("Please enter the Private Trip Name and Departure Date");
+        return;
+      }
+      if (!privateTotalAmount || Number(privateTotalAmount) <= 0) {
+        alert("Please enter a valid Total Package Price (₹)");
+        return;
+      }
     }
     for (let i = 0; i < manualTravellersCount; i += 1) {
       const t = manualTravellerDetails[i] || { name: "", phone: "", gender: "Male", age: "" };
@@ -866,52 +1148,92 @@ export const Bookings: React.FC = () => {
         age: String(t.age || "25").trim(),
       }));
 
-      const res = await axios.post(
-        `${API_BASE_URL}/admin/manual-bookings`,
-        {
-          name: manualCustomerName.trim(),
-          phone: manualCustomerPhone.trim(),
-          email: manualCustomerEmail.trim(),
-          slotId: manualSlotId,
-          travellers: manualTravellersCount,
-          travellerDetails: normalizedTravellers,
-          pickupLocation: manualPickup,
-          pickupLocationId: manualPickupId || undefined,
-          paymentMethod: manualPaymentMethod,
-          paymentReference: manualPaymentRef.trim() || undefined,
-          paymentConfirmed: manualConfirmed,
-          paymentOption: manualPaymentOption,
-          partialPaidAmount:
-            manualPaymentOption === "partial" && manualPartialAmount.trim()
-              ? Number(manualPartialAmount)
-              : undefined,
-          requests: manualRequests.trim(),
-          whatsappOptIn: manualWhatsappOptIn,
-        },
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        }
-      );
+      const endpoint =
+        manualBookingMode === "private"
+          ? `${API_BASE_URL}/admin/private-bookings`
+          : `${API_BASE_URL}/admin/manual-bookings`;
+
+      const payload =
+        manualBookingMode === "private"
+          ? {
+              name: manualCustomerName.trim(),
+              phone: manualCustomerPhone.trim(),
+              email: manualCustomerEmail.trim(),
+              tripTitle: privateTripTitle.trim(),
+              location: privateLocation.trim() || privateTripTitle.trim(),
+              duration: privateDuration.trim() || "Custom",
+              departureDate: privateDepartureDate,
+              totalAmount: Number(privateTotalAmount),
+              travellers: manualTravellersCount,
+              travellerDetails: normalizedTravellers,
+              pickupLocation: manualPickup,
+              paymentMethod: manualPaymentMethod,
+              paymentReference: manualPaymentRef.trim() || undefined,
+              paymentConfirmed: true,
+              paymentOption: manualPaymentOption,
+              partialPaidAmount:
+                manualPaymentOption === "partial" && manualPartialAmount.trim()
+                  ? Number(manualPartialAmount)
+                  : undefined,
+              whatsappGroupLink: privateWhatsappGroupLink.trim() || undefined,
+              captainId: privateCaptainId || undefined,
+              requests: manualRequests.trim(),
+              whatsappOptIn: manualWhatsappOptIn,
+            }
+          : {
+              name: manualCustomerName.trim(),
+              phone: manualCustomerPhone.trim(),
+              email: manualCustomerEmail.trim(),
+              slotId: manualSlotId,
+              travellers: manualTravellersCount,
+              travellerDetails: normalizedTravellers,
+              pickupLocation: manualPickup,
+              pickupLocationId: manualPickupId || undefined,
+              paymentMethod: manualPaymentMethod,
+              paymentReference: manualPaymentRef.trim() || undefined,
+              paymentConfirmed: true,
+              paymentOption: manualPaymentOption,
+              partialPaidAmount:
+                manualPaymentOption === "partial" && manualPartialAmount.trim()
+                  ? Number(manualPartialAmount)
+                  : undefined,
+              requests: manualRequests.trim(),
+              whatsappOptIn: manualWhatsappOptIn,
+            };
+
+      const res = await axios.post(endpoint, payload, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
 
       if (res.data.success || res.data.booking) {
         const invNum = res.data.invoice?.invoiceNumber;
         const emailStatus = res.data.emailResult?.status;
         const waStatus = res.data.whatsappPreview?.status;
         const createdBookingId = res.data.booking?._id;
-        if (!manualConfirmed && createdBookingId) {
+        if (!manualConfirmed && manualBookingMode === "catalog" && createdBookingId) {
           setIsAddDrawerOpen(false);
           setPaymentCollectionBookingId(createdBookingId);
         } else {
-          alert(
-            invNum
-              ? `Booking created successfully!\nInvoice: ${invNum}\nEmail: ${emailStatus || "—"}\nWhatsApp: ${waStatus || "—"}`
-              : "Booking created successfully!"
-          );
           setIsAddDrawerOpen(false);
+          setCreatedBookingSummary({
+            isPrivate: manualBookingMode === "private",
+            bookingCode: res.data.booking?.bookingCode,
+            tripTitle: res.data.booking?.trip?.title,
+            invoiceNumber: invNum,
+            emailStatus,
+            waStatus,
+          });
         }
         setManualCustomerName("");
         setManualCustomerPhone("");
         setManualCustomerEmail("");
+        setPrivateTripTitle("");
+        setPrivateLocation("");
+        setPrivateDuration("2D / 1N");
+        setPrivateDepartureDate("");
+        setPrivateTotalAmount("");
+        setPrivateWhatsappGroupLink("");
+        setPrivateCaptainId("");
         setManualTravellersCount(1);
         setManualTravellerDetails([{ name: "", phone: "", gender: "Male", age: "25" }]);
         setManualPaymentRef("");
@@ -1092,8 +1414,62 @@ export const Bookings: React.FC = () => {
         {viewMode === "trip-wise" && (
           <aside className="bookings-trips-panel">
             <div className="bookings-panel-header">
-              <h3>Trips ({trips.length})</h3>
+              <h3>{tripSectionTab === "private" ? `Private Trips (${privateTrips.length})` : `Trips (${catalogTrips.length})`}</h3>
               <p>Select a trip to view its bookings</p>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px", marginTop: "10px", padding: "3px", background: "#f1f5f9", borderRadius: "9px" }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTripSectionTab("catalog");
+                    setTripSearch("");
+                    setTripsPage(1);
+                    if (catalogTrips[0]) {
+                      handleSelectTrip(catalogTrips[0]);
+                    } else {
+                      setSelectedTripId("");
+                      setSelectedSlotId("all");
+                    }
+                  }}
+                  style={{
+                    padding: "6px 8px",
+                    borderRadius: "7px",
+                    border: "none",
+                    background: tripSectionTab === "catalog" ? "#0e3820" : "transparent",
+                    color: tripSectionTab === "catalog" ? "#ffffff" : "#475569",
+                    fontSize: "12px",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  Trips ({catalogTrips.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTripSectionTab("private");
+                    setTripSearch("");
+                    setTripsPage(1);
+                    if (privateTrips[0]) {
+                      handleSelectTrip(privateTrips[0]);
+                    } else {
+                      setSelectedTripId("");
+                      setSelectedSlotId("all");
+                    }
+                  }}
+                  style={{
+                    padding: "6px 8px",
+                    borderRadius: "7px",
+                    border: "none",
+                    background: tripSectionTab === "private" ? "#0e3820" : "transparent",
+                    color: tripSectionTab === "private" ? "#ffffff" : "#475569",
+                    fontSize: "12px",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  Private ({privateTrips.length})
+                </button>
+              </div>
             </div>
 
             {/* Trip search input */}
@@ -1548,14 +1924,22 @@ export const Bookings: React.FC = () => {
                             <span>WhatsApp</span>
                           </button>
                         )}
+                        {b.status !== "Cancelled" && ((b as any).isPrivateTrip || (selectedTrip as any)?.isPrivate) && (
+                          <button
+                            type="button"
+                            className="booking-action-btn"
+                            style={{ background: "#f0fdf4", color: "#166534", borderColor: "#bbf7d0" }}
+                            onClick={() => openAddTravellersModalForBooking(b)}
+                          >
+                            <Users size={13} />
+                            <span>+ Travellers</span>
+                          </button>
+                        )}
                         {b.status !== "Cancelled" && (
                           <button
                             type="button"
                             className="booking-action-btn reschedule"
-                            onClick={() => {
-                              setRescheduleBooking(b);
-                              if (selectedSlotId) setTargetRescheduleSlotId("");
-                            }}
+                            onClick={() => openRescheduleModalForBooking(b)}
                           >
                             <Calendar size={13} />
                             <span>Reschedule</span>
@@ -1714,7 +2098,7 @@ export const Bookings: React.FC = () => {
 
                           {/* Action Buttons */}
                           <td style={{ textAlign: "right" }}>
-                            <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                            <div style={{ display: "inline-flex", alignItems: "center", justifyContent: "flex-end", gap: "6px", flexWrap: "wrap", maxWidth: "250px" }}>
                               {/* Direct WhatsApp Group Invite Button */}
                               {b.status !== "Cancelled" && (
                                 <button
@@ -1728,16 +2112,23 @@ export const Bookings: React.FC = () => {
                                 </button>
                               )}
 
+                              {b.status !== "Cancelled" && ((b as any).isPrivateTrip || (selectedTrip as any)?.isPrivate) && (
+                                <button
+                                  type="button"
+                                  className="booking-action-btn"
+                                  style={{ background: "#f0fdf4", color: "#166534", borderColor: "#bbf7d0" }}
+                                  onClick={() => openAddTravellersModalForBooking(b)}
+                                  title="Add travellers to this private trip"
+                                >
+                                  <Users size={13} />
+                                  <span>+ Travellers</span>
+                                </button>
+                              )}
                               {b.status !== "Cancelled" && (
                                 <button
                                   type="button"
                                   className="booking-action-btn reschedule"
-                                  onClick={() => {
-                                    setRescheduleBooking(b);
-                                    if (selectedSlotId) {
-                                      setTargetRescheduleSlotId("");
-                                    }
-                                  }}
+                                  onClick={() => openRescheduleModalForBooking(b)}
                                   title="Reschedule this booking"
                                 >
                                   <Calendar size={13} />
@@ -1843,132 +2234,467 @@ export const Bookings: React.FC = () => {
       {/* ======================================================================
           MODAL 1: RESCHEDULE BOOKING
           ====================================================================== */}
-      {rescheduleBooking && (
-        <Modal
-          isOpen={Boolean(rescheduleBooking)}
-          onClose={() => setRescheduleBooking(null)}
-          title={`Reschedule Booking — ${rescheduleBooking.bookingCode}`}
-          subtitle={`Customer: ${rescheduleBooking.name} • Travellers: ${rescheduleBooking.travellers}`}
-          maxWidth="560px"
-        >
-          <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-            {/* Current Departure Notice */}
-            <div
-              style={{
-                padding: "12px 14px",
-                borderRadius: "8px",
-                background: "#f1f5f9",
-                border: "1px solid #e2e8f0",
-                fontSize: "13px",
-                color: "#334155",
-              }}
-            >
-              <strong>Current Schedule:</strong> {rescheduleBooking.trip.title} on{" "}
-              <strong>{rescheduleBooking.date}</strong>
-            </div>
-
-            {/* Select Target Departure Slot */}
-            <div>
-              <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>
-                Select New Departure Date *
-              </label>
-              <select
-                value={targetRescheduleSlotId}
-                onChange={(e) => setTargetRescheduleSlotId(e.target.value)}
+      {rescheduleBooking && (() => {
+        const isPrivateResched =
+          Boolean((rescheduleBooking as any)?.isPrivateTrip) || Boolean((selectedTrip as any)?.isPrivate);
+        return (
+          <Modal
+            isOpen={Boolean(rescheduleBooking)}
+            onClose={() => setRescheduleBooking(null)}
+            title={
+              isPrivateResched
+                ? `Reschedule Private Trip — ${rescheduleBooking.bookingCode}`
+                : `Reschedule Booking — ${rescheduleBooking.bookingCode}`
+            }
+            subtitle={`Customer: ${rescheduleBooking.name} • Travellers: ${rescheduleBooking.travellers}`}
+            maxWidth="560px"
+          >
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              {/* Current Departure Notice */}
+              <div
                 style={{
-                  width: "100%",
-                  padding: "10px 12px",
+                  padding: "12px 14px",
                   borderRadius: "8px",
-                  border: "1px solid #cbd5e1",
-                  fontSize: "13.5px",
-                  outline: "none",
-                  boxSizing: "border-box",
+                  background: "#f1f5f9",
+                  border: "1px solid #e2e8f0",
+                  fontSize: "13px",
+                  color: "#334155",
                 }}
               >
-                <option value="">-- Choose target departure date --</option>
-                {allAvailableDepartureSlots.map(({ tripTitle, slot }) => {
-                  const isSame = String(rescheduleBooking.slotId) === String(slot._id);
-                  const remaining = Math.max(0, slot.totalSlots - slot.bookedSlots);
-                  const hasEnoughSeats = remaining >= rescheduleBooking.travellers;
+                <strong>Current Schedule:</strong> {rescheduleBooking.trip.title} ({rescheduleBooking.trip.location}) on{" "}
+                <strong>{rescheduleBooking.date}</strong>
+              </div>
 
-                  return (
-                    <option
-                      key={slot._id}
-                      value={slot._id}
-                      disabled={isSame || !hasEnoughSeats}
+              {isPrivateResched ? (
+                <>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                    <div>
+                      <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>
+                        New Departure Date *
+                      </label>
+                      <input
+                        type="date"
+                        value={privateRescheduleDate}
+                        onChange={(e) => setPrivateRescheduleDate(e.target.value)}
+                        style={{
+                          width: "100%",
+                          padding: "9px 12px",
+                          borderRadius: "8px",
+                          border: "1px solid #cbd5e1",
+                          fontSize: "13.5px",
+                          boxSizing: "border-box",
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>
+                        Place / Location
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Default: same place"
+                        value={privateReschedulePlace}
+                        onChange={(e) => setPrivateReschedulePlace(e.target.value)}
+                        style={{
+                          width: "100%",
+                          padding: "9px 12px",
+                          borderRadius: "8px",
+                          border: "1px solid #cbd5e1",
+                          fontSize: "13.5px",
+                          boxSizing: "border-box",
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>
+                      Reschedule Reason *
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Customer requested date/place change"
+                      value={rescheduleReason}
+                      onChange={(e) => setRescheduleReason(e.target.value)}
+                      style={{
+                        width: "100%",
+                        padding: "9px 12px",
+                        borderRadius: "8px",
+                        border: "1px solid #cbd5e1",
+                        fontSize: "13px",
+                        boxSizing: "border-box",
+                      }}
+                    />
+                  </div>
+
+                  <div>
+                    <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>
+                      Extra Charges (₹) — leave blank or 0 if none
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder="0"
+                      value={privateRescheduleExtra}
+                      onChange={(e) => setPrivateRescheduleExtra(e.target.value.replace(/^0+(?=\d)/, ""))}
+                      style={{
+                        width: "100%",
+                        padding: "9px 12px",
+                        borderRadius: "8px",
+                        border: "1px solid #cbd5e1",
+                        fontSize: "13.5px",
+                        boxSizing: "border-box",
+                      }}
+                    />
+                  </div>
+
+                  {Number(privateRescheduleExtra) > 0 && (
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                      <div>
+                        <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
+                          Payment Method
+                        </label>
+                        <select
+                          value={privateReschedulePayMethod}
+                          onChange={(e) => setPrivateReschedulePayMethod(e.target.value as any)}
+                          className="bookings-filter-select"
+                          style={{ width: "100%" }}
+                        >
+                          <option value="UPI">UPI</option>
+                          <option value="Bank Transfer">Bank Transfer</option>
+                          <option value="Cash">Cash</option>
+                        </select>
+                      </div>
+                      {privateReschedulePayMethod !== "Cash" && (
+                        <div>
+                          <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
+                            Payment Reference *
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="e.g. UPI Ref # / UTR"
+                            value={privateReschedulePayRef}
+                            onChange={(e) => setPrivateReschedulePayRef(e.target.value)}
+                            className="admin-search-input"
+                            style={{ background: "#ffffff" }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div
+                    style={{
+                      background: "#eef7ed",
+                      border: "1px solid #b9deb4",
+                      borderRadius: "8px",
+                      padding: "10px 14px",
+                      fontSize: "12px",
+                      color: "#164e23",
+                    }}
+                  >
+                    Customer &amp; team will receive the standard reschedule email and WhatsApp confirmation automatically.
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* Select Target Departure Slot */}
+                  <div>
+                    <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>
+                      Select New Departure Date *
+                    </label>
+                    <select
+                      value={targetRescheduleSlotId}
+                      onChange={(e) => setTargetRescheduleSlotId(e.target.value)}
+                      style={{
+                        width: "100%",
+                        padding: "10px 12px",
+                        borderRadius: "8px",
+                        border: "1px solid #cbd5e1",
+                        fontSize: "13.5px",
+                        outline: "none",
+                        boxSizing: "border-box",
+                      }}
                     >
-                      {tripTitle} — {slot.formattedDate} ({remaining} seats available
-                      {isSame ? " • Current Slot" : !hasEnoughSeats ? " • Full" : ""})
-                    </option>
-                  );
-                })}
-              </select>
-              <span style={{ fontSize: "11px", color: "#64748b", marginTop: "4px", display: "block" }}>
-                Only open departure slots with sufficient available seats ({rescheduleBooking.travellers} seats) are enabled.
-              </span>
-            </div>
+                      <option value="">-- Choose target departure date --</option>
+                      {allAvailableDepartureSlots.map(({ tripTitle, slot }) => {
+                        const isSame = String(rescheduleBooking.slotId) === String(slot._id);
+                        const remaining = Math.max(0, slot.totalSlots - slot.bookedSlots);
+                        const hasEnoughSeats = remaining >= rescheduleBooking.travellers;
 
-            {/* Reason input */}
+                        return (
+                          <option
+                            key={slot._id}
+                            value={slot._id}
+                            disabled={isSame || !hasEnoughSeats}
+                          >
+                            {tripTitle} — {slot.formattedDate} ({remaining} seats available
+                            {isSame ? " • Current Slot" : !hasEnoughSeats ? " • Full" : ""})
+                          </option>
+                        );
+                      })}
+                    </select>
+                    <span style={{ fontSize: "11px", color: "#64748b", marginTop: "4px", display: "block" }}>
+                      Only open departure slots with sufficient available seats ({rescheduleBooking.travellers} seats) are enabled.
+                    </span>
+                  </div>
+
+                  {/* Reason input */}
+                  <div>
+                    <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>
+                      Reschedule Reason (Internal Record)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Customer requested date change due to personal emergency"
+                      value={rescheduleReason}
+                      onChange={(e) => setRescheduleReason(e.target.value)}
+                      style={{
+                        width: "100%",
+                        padding: "9px 12px",
+                        borderRadius: "8px",
+                        border: "1px solid #cbd5e1",
+                        fontSize: "13px",
+                        outline: "none",
+                        boxSizing: "border-box",
+                      }}
+                    />
+                  </div>
+
+                  {/* Capacity change preview */}
+                  <div
+                    style={{
+                      background: "#eef7ed",
+                      border: "1px solid #b9deb4",
+                      borderRadius: "8px",
+                      padding: "12px 14px",
+                      fontSize: "12.5px",
+                      color: "#164e23",
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: 600 }}>
+                      <CheckCircle size={15} />
+                      <span>Automatic Capacity &amp; Website Sync</span>
+                    </div>
+                    <p style={{ margin: "4px 0 0", fontSize: "11.5px" }}>
+                      Submitting will automatically release {rescheduleBooking.travellers} seat(s) from the current departure and reserve {rescheduleBooking.travellers} seat(s) in the new departure.
+                    </p>
+                  </div>
+                </>
+              )}
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "8px", paddingTop: "14px", borderTop: "1px solid #e2e8f0" }}>
+                <button
+                  type="button"
+                  className="admin-btn admin-btn-secondary"
+                  onClick={() => setRescheduleBooking(null)}
+                  disabled={reschedulingSubmitting}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="admin-btn admin-btn-primary"
+                  onClick={handleConfirmReschedule}
+                  disabled={
+                    reschedulingSubmitting ||
+                    (isPrivateResched ? !privateRescheduleDate : !targetRescheduleSlotId)
+                  }
+                >
+                  {reschedulingSubmitting ? "Rescheduling..." : "Confirm Reschedule"}
+                </button>
+              </div>
+            </div>
+          </Modal>
+        );
+      })()}
+
+      {addTravellersBooking && (
+        <Modal
+          isOpen={Boolean(addTravellersBooking)}
+          onClose={() => setAddTravellersBooking(null)}
+          title={`Add Travellers — ${addTravellersBooking.bookingCode}`}
+          subtitle={`${addTravellersBooking.trip.title} • Current Travellers: ${addTravellersBooking.travellers}`}
+          maxWidth="540px"
+        >
+          <form onSubmit={handleConfirmAddTravellers} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
             <div>
               <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>
-                Reschedule Reason (Internal Record)
+                How many new travellers to add?
+              </label>
+              <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "10px" }}>
+                <button
+                  type="button"
+                  onClick={() => setAddTravellersCount((c) => Math.max(1, c - 1))}
+                  className="admin-btn admin-btn-secondary"
+                  style={{ padding: "6px 12px" }}
+                >
+                  −
+                </button>
+                <span style={{ fontWeight: 700, fontSize: "15px", minWidth: "28px", textAlign: "center" }}>
+                  {addTravellersCount}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAddTravellersCount((c) => Math.min(20, c + 1))}
+                  className="admin-btn admin-btn-secondary"
+                  style={{ padding: "6px 12px" }}
+                >
+                  +
+                </button>
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: "10px", maxHeight: "230px", overflowY: "auto" }}>
+                {addTravellersList.slice(0, addTravellersCount).map((trav, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      background: "#f8fafc",
+                      border: "1px solid #e2e8f0",
+                      borderRadius: "10px",
+                      padding: "10px 12px",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "8px",
+                    }}
+                  >
+                    <div style={{ fontSize: "12px", fontWeight: 700, color: "#0e3820" }}>
+                      New Traveller {idx + 1}
+                    </div>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Full Name *"
+                        value={trav.name}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setAddTravellersList((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, name: val } : item))
+                          );
+                        }}
+                        className="admin-search-input"
+                        style={{ background: "#ffffff" }}
+                      />
+                      <input
+                        type="tel"
+                        placeholder="Phone (for WhatsApp link)"
+                        value={trav.phone}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setAddTravellersList((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, phone: val } : item))
+                          );
+                        }}
+                        className="admin-search-input"
+                        style={{ background: "#ffffff" }}
+                      />
+                    </div>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                      <select
+                        value={trav.gender}
+                        onChange={(e) => {
+                          const val = e.target.value as "Male" | "Female" | "Other";
+                          setAddTravellersList((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, gender: val } : item))
+                          );
+                        }}
+                        className="bookings-filter-select"
+                        style={{ width: "100%" }}
+                      >
+                        <option value="Male">Male</option>
+                        <option value="Female">Female</option>
+                        <option value="Other">Other</option>
+                      </select>
+                      <input
+                        type="number"
+                        min={1}
+                        max={100}
+                        placeholder="Age *"
+                        value={trav.age}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setAddTravellersList((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, age: val } : item))
+                          );
+                        }}
+                        className="admin-search-input"
+                        style={{ background: "#ffffff" }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
+                Extra Charges (₹) — leave blank or 0 if included
               </label>
               <input
-                type="text"
-                placeholder="e.g. Customer requested date change due to personal emergency"
-                value={rescheduleReason}
-                onChange={(e) => setRescheduleReason(e.target.value)}
-                style={{
-                  width: "100%",
-                  padding: "9px 12px",
-                  borderRadius: "8px",
-                  border: "1px solid #cbd5e1",
-                  fontSize: "13px",
-                  outline: "none",
-                  boxSizing: "border-box",
-                }}
+                type="number"
+                min="0"
+                placeholder="0"
+                value={addTravellersExtra}
+                onChange={(e) => setAddTravellersExtra(e.target.value.replace(/^0+(?=\d)/, ""))}
+                className="admin-search-input"
+                style={{ background: "#ffffff" }}
               />
             </div>
 
-            {/* Capacity change preview */}
-            <div
-              style={{
-                background: "#eef7ed",
-                border: "1px solid #b9deb4",
-                borderRadius: "8px",
-                padding: "12px 14px",
-                fontSize: "12.5px",
-                color: "#164e23",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: 600 }}>
-                <CheckCircle size={15} />
-                <span>Automatic Capacity &amp; Website Sync</span>
+            {Number(addTravellersExtra) > 0 && (
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+                <div>
+                  <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
+                    Payment Method
+                  </label>
+                  <select
+                    value={addTravellersPayMethod}
+                    onChange={(e) => setAddTravellersPayMethod(e.target.value as any)}
+                    className="bookings-filter-select"
+                    style={{ width: "100%" }}
+                  >
+                    <option value="UPI">UPI</option>
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Cash">Cash</option>
+                  </select>
+                </div>
+                {addTravellersPayMethod !== "Cash" && (
+                  <div>
+                    <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
+                      Payment Reference *
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. UPI Ref # / UTR"
+                      value={addTravellersPayRef}
+                      onChange={(e) => setAddTravellersPayRef(e.target.value)}
+                      className="admin-search-input"
+                      style={{ background: "#ffffff" }}
+                    />
+                  </div>
+                )}
               </div>
-              <p style={{ margin: "4px 0 0", fontSize: "11.5px" }}>
-                Submitting will automatically release {rescheduleBooking.travellers} seat(s) from the current departure and reserve {rescheduleBooking.travellers} seat(s) in the new departure.
-              </p>
-            </div>
+            )}
 
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "8px", paddingTop: "14px", borderTop: "1px solid #e2e8f0" }}>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", paddingTop: "10px", borderTop: "1px solid #e2e8f0" }}>
               <button
                 type="button"
                 className="admin-btn admin-btn-secondary"
-                onClick={() => setRescheduleBooking(null)}
-                disabled={reschedulingSubmitting}
+                onClick={() => setAddTravellersBooking(null)}
+                disabled={addingTravellersSubmitting}
               >
                 Cancel
               </button>
               <button
-                type="button"
+                type="submit"
                 className="admin-btn admin-btn-primary"
-                onClick={handleConfirmReschedule}
-                disabled={!targetRescheduleSlotId || reschedulingSubmitting}
+                disabled={addingTravellersSubmitting}
               >
-                {reschedulingSubmitting ? "Rescheduling..." : "Confirm Reschedule"}
+                {addingTravellersSubmitting ? "Adding..." : "Add Travellers"}
               </button>
             </div>
-          </div>
+          </form>
         </Modal>
       )}
 
@@ -1984,24 +2710,45 @@ export const Bookings: React.FC = () => {
           maxWidth="520px"
         >
           <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-            <div
-              style={{
-                background: "#fef2f2",
-                border: "1px solid #fecaca",
-                borderRadius: "8px",
-                padding: "12px 14px",
-                fontSize: "12.5px",
-                color: "#991b1b",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: 700 }}>
-                <AlertCircle size={15} />
-                <span>Seat Release Notice</span>
+            {(cancelBooking as any)?.isPrivateTrip || (selectedTrip as any)?.isPrivate ? (
+              <div
+                style={{
+                  background: "#f0fdf4",
+                  border: "1px solid #bbf7d0",
+                  borderRadius: "8px",
+                  padding: "12px 14px",
+                  fontSize: "12.5px",
+                  color: "#14532d",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: 700 }}>
+                  <AlertCircle size={15} />
+                  <span>Private Trip Cancellation</span>
+                </div>
+                <p style={{ margin: "4px 0 0", fontSize: "11.5px", color: "#166534" }}>
+                  Cancelling sends a cancellation confirmation to the customer. Refund will be processed directly by Admin (UPI / Bank / Cash — no Razorpay, and no Refund Initiated message until you complete payout).
+                </p>
               </div>
-              <p style={{ margin: "4px 0 0", fontSize: "11.5px", color: "#b91c1c" }}>
-                Cancelling will immediately release <strong>{cancelBooking.travellers} seat(s)</strong> back to the departure slot so other travellers can book online.
-              </p>
-            </div>
+            ) : (
+              <div
+                style={{
+                  background: "#fef2f2",
+                  border: "1px solid #fecaca",
+                  borderRadius: "8px",
+                  padding: "12px 14px",
+                  fontSize: "12.5px",
+                  color: "#991b1b",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: 700 }}>
+                  <AlertCircle size={15} />
+                  <span>Seat Release Notice</span>
+                </div>
+                <p style={{ margin: "4px 0 0", fontSize: "11.5px", color: "#b91c1c" }}>
+                  Cancelling will immediately release <strong>{cancelBooking.travellers} seat(s)</strong> back to the departure slot so other travellers can book online.
+                </p>
+              </div>
+            )}
 
             <div>
               <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>
@@ -2441,7 +3188,7 @@ export const Bookings: React.FC = () => {
                     onClick={() => {
                       const b = viewingBooking;
                       setViewingBooking(null);
-                      setRescheduleBooking(b);
+                      openRescheduleModalForBooking(b);
                     }}
                   >
                     <Calendar size={15} />
@@ -2480,6 +3227,52 @@ export const Bookings: React.FC = () => {
         width="540px"
       >
         <form onSubmit={handleCreateManualBooking} style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", padding: "4px", background: "#f1f5f9", borderRadius: "10px" }}>
+            <button
+              type="button"
+              onClick={() => setManualBookingMode("catalog")}
+              style={{
+                padding: "8px 10px",
+                borderRadius: "8px",
+                border: "none",
+                background: manualBookingMode === "catalog" ? "#0e3820" : "transparent",
+                color: manualBookingMode === "catalog" ? "#ffffff" : "#475569",
+                fontSize: "12.5px",
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              Catalog Trip
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setManualBookingMode("private");
+                setManualConfirmed(true);
+                setManualPickupOptions([]);
+                setManualPickupId("");
+              }}
+              style={{
+                padding: "8px 10px",
+                borderRadius: "8px",
+                border: "none",
+                background: manualBookingMode === "private" ? "#0e3820" : "transparent",
+                color: manualBookingMode === "private" ? "#ffffff" : "#475569",
+                fontSize: "12.5px",
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              Private Trip (Custom)
+            </button>
+          </div>
+
+          {manualBookingMode === "private" && (
+            <div style={{ padding: "10px 12px", borderRadius: "8px", background: "#f0fdf4", border: "1px solid #bbf7d0", fontSize: "12px", color: "#14532d", lineHeight: 1.45 }}>
+              Private trips stay hidden from the public website, use direct Scanner / UPI / Bank / Cash payments &amp; direct refunds (no Razorpay), and still support invoices, email/WhatsApp, group link &amp; captain assignment.
+            </div>
+          )}
+
           <div>
             <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
               Customer Full Name *
@@ -2570,28 +3363,138 @@ export const Bookings: React.FC = () => {
             </label>
           </div>
 
-          <div>
-            <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
-              Select Trip & Departure Date *
-            </label>
-            <select
-              required
-              value={manualSlotId}
-              onChange={(e) => setManualSlotId(e.target.value)}
-              className="bookings-filter-select"
-              style={{ width: "100%", padding: "10px" }}
-            >
-              <option value="">-- Select Departure Slot --</option>
-              {allAvailableDepartureSlots.map(({ tripTitle, slot }) => {
-                const remaining = Math.max(0, slot.totalSlots - slot.bookedSlots);
-                return (
-                  <option key={slot._id} value={slot._id} disabled={remaining <= 0}>
-                    {tripTitle} — {slot.formattedDate} ({remaining} seats remaining)
-                  </option>
-                );
-              })}
-            </select>
-          </div>
+          {manualBookingMode === "catalog" ? (
+            <div>
+              <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
+                Select Trip & Departure Date *
+              </label>
+              <select
+                required
+                value={manualSlotId}
+                onChange={(e) => setManualSlotId(e.target.value)}
+                className="bookings-filter-select"
+                style={{ width: "100%", padding: "10px" }}
+              >
+                <option value="">-- Select Departure Slot --</option>
+                {allAvailableDepartureSlots.map(({ tripTitle, slot }) => {
+                  const remaining = Math.max(0, slot.totalSlots - slot.bookedSlots);
+                  return (
+                    <option key={slot._id} value={slot._id} disabled={remaining <= 0}>
+                      {tripTitle} — {slot.formattedDate} ({remaining} seats remaining)
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: "12px", padding: "12px", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px" }}>
+              <div>
+                <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
+                  Private Trip Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Coorg Private Corporate Batch"
+                  value={privateTripTitle}
+                  onChange={(e) => setPrivateTripTitle(e.target.value)}
+                  className="admin-search-input"
+                  style={{ background: "#ffffff" }}
+                />
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+                <div>
+                  <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
+                    Destination / Location
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Coorg, Karnataka"
+                    value={privateLocation}
+                    onChange={(e) => setPrivateLocation(e.target.value)}
+                    className="admin-search-input"
+                    style={{ background: "#ffffff" }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
+                    Duration
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 2D / 1N"
+                    value={privateDuration}
+                    onChange={(e) => setPrivateDuration(e.target.value)}
+                    className="admin-search-input"
+                    style={{ background: "#ffffff" }}
+                  />
+                </div>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+                <div>
+                  <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
+                    Departure Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={privateDepartureDate}
+                    onChange={(e) => setPrivateDepartureDate(e.target.value)}
+                    className="admin-search-input"
+                    style={{ background: "#ffffff" }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
+                    Total Package Price (₹) *
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    placeholder="e.g. 45000"
+                    value={privateTotalAmount}
+                    onChange={(e) => setPrivateTotalAmount(e.target.value)}
+                    className="admin-search-input"
+                    style={{ background: "#ffffff" }}
+                  />
+                </div>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+                <div>
+                  <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
+                    Assign Captain (Optional)
+                  </label>
+                  <select
+                    value={privateCaptainId}
+                    onChange={(e) => setPrivateCaptainId(e.target.value)}
+                    className="bookings-filter-select"
+                    style={{ width: "100%", padding: "9px" }}
+                  >
+                    <option value="">-- Assign Later in Operations --</option>
+                    {availableCaptains.map((cap) => (
+                      <option key={cap._id} value={cap._id}>
+                        {cap.name} {cap.phone ? `(${cap.phone})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
+                    WhatsApp Group Link (Optional)
+                  </label>
+                  <input
+                    type="url"
+                    placeholder="https://chat.whatsapp.com/..."
+                    value={privateWhatsappGroupLink}
+                    onChange={(e) => setPrivateWhatsappGroupLink(e.target.value)}
+                    className="admin-search-input"
+                    style={{ background: "#ffffff" }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
 
           <div>
             <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
@@ -2822,53 +3725,55 @@ export const Bookings: React.FC = () => {
             )}
           </div>
 
-          <div>
-            <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>
-              Payment Collection Mode
-            </label>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginBottom: "10px" }}>
-              <button
-                type="button"
-                onClick={() => setManualConfirmed(false)}
-                style={{
-                  padding: "8px 10px",
-                  borderRadius: "8px",
-                  border: !manualConfirmed ? "2px solid #0e3820" : "1px solid #cbd5e1",
-                  background: !manualConfirmed ? "#f0fdf4" : "#fff",
-                  fontSize: "12.5px",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  textAlign: "left",
-                }}
-              >
-                Send Payment Link / QR
-                <div style={{ fontSize: "11px", fontWeight: 400, color: "#475569", marginTop: "2px" }}>
-                  No reference needed now
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => setManualConfirmed(true)}
-                style={{
-                  padding: "8px 10px",
-                  borderRadius: "8px",
-                  border: manualConfirmed ? "2px solid #0e3820" : "1px solid #cbd5e1",
-                  background: manualConfirmed ? "#f0fdf4" : "#fff",
-                  fontSize: "12.5px",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  textAlign: "left",
-                }}
-              >
-                Already Paid Offline
-                <div style={{ fontSize: "11px", fontWeight: 400, color: "#475569", marginTop: "2px" }}>
-                  Mark Paid &amp; Confirmed now
-                </div>
-              </button>
+          {manualBookingMode === "catalog" && (
+            <div>
+              <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>
+                Payment Collection Mode
+              </label>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginBottom: "10px" }}>
+                <button
+                  type="button"
+                  onClick={() => setManualConfirmed(false)}
+                  style={{
+                    padding: "8px 10px",
+                    borderRadius: "8px",
+                    border: !manualConfirmed ? "2px solid #0e3820" : "1px solid #cbd5e1",
+                    background: !manualConfirmed ? "#f0fdf4" : "#fff",
+                    fontSize: "12.5px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    textAlign: "left",
+                  }}
+                >
+                  Send Payment Link / QR
+                  <div style={{ fontSize: "11px", fontWeight: 400, color: "#475569", marginTop: "2px" }}>
+                    No reference needed now
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setManualConfirmed(true)}
+                  style={{
+                    padding: "8px 10px",
+                    borderRadius: "8px",
+                    border: manualConfirmed ? "2px solid #0e3820" : "1px solid #cbd5e1",
+                    background: manualConfirmed ? "#f0fdf4" : "#fff",
+                    fontSize: "12.5px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    textAlign: "left",
+                  }}
+                >
+                  Already Paid Offline
+                  <div style={{ fontSize: "11px", fontWeight: 400, color: "#475569", marginTop: "2px" }}>
+                    Mark Paid &amp; Confirmed now
+                  </div>
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
-          {manualConfirmed && (
+          {(manualConfirmed || manualBookingMode === "private") && (
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
               <div>
                 <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
@@ -2916,6 +3821,65 @@ export const Bookings: React.FC = () => {
           </div>
         </form>
       </Drawer>
+
+      <Modal
+        isOpen={Boolean(createdBookingSummary)}
+        onClose={() => setCreatedBookingSummary(null)}
+        title={createdBookingSummary?.isPrivate ? "Private Trip Booking Created" : "Booking Created"}
+        maxWidth="440px"
+      >
+        {createdBookingSummary && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "12px", padding: "12px 14px", borderRadius: "12px", background: "#f0fdf4", border: "1px solid #bbf7d0" }}>
+              <CheckCircle size={24} color="#166534" style={{ flexShrink: 0 }} />
+              <div>
+                <div style={{ fontSize: "14px", fontWeight: 700, color: "#14532d" }}>
+                  Booking confirmed &amp; notifications triggered
+                </div>
+                {createdBookingSummary.tripTitle && (
+                  <div style={{ fontSize: "12.5px", color: "#166534", marginTop: "2px" }}>
+                    {createdBookingSummary.tripTitle}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: "10px", padding: "14px", borderRadius: "12px", background: "#f8fafc", border: "1px solid #e2e8f0", fontSize: "13px" }}>
+              {createdBookingSummary.bookingCode && (
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ color: "#64748b", fontWeight: 500 }}>Booking ID</span>
+                  <span style={{ fontWeight: 700, color: "#0f172a" }}>{createdBookingSummary.bookingCode}</span>
+                </div>
+              )}
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ color: "#64748b", fontWeight: 500 }}>Invoice</span>
+                <span style={{ fontWeight: 700, color: "#0f172a" }}>{createdBookingSummary.invoiceNumber || "—"}</span>
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ color: "#64748b", fontWeight: 500 }}>Email</span>
+                <span style={{ fontWeight: 600, color: "#166534", background: "#dcfce7", padding: "2px 8px", borderRadius: "999px", fontSize: "12px" }}>
+                  {createdBookingSummary.emailStatus || "—"}
+                </span>
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ color: "#64748b", fontWeight: 500 }}>WhatsApp</span>
+                <span style={{ fontWeight: 600, color: "#166534", background: "#dcfce7", padding: "2px 8px", borderRadius: "999px", fontSize: "12px" }}>
+                  {createdBookingSummary.waStatus || "—"}
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="admin-btn admin-btn-primary"
+              style={{ width: "100%", justifyContent: "center", padding: "11px" }}
+              onClick={() => setCreatedBookingSummary(null)}
+            >
+              Done
+            </button>
+          </div>
+        )}
+      </Modal>
 
       {/* ======================================================================
           MODAL: PAYMENT COLLECTION (PAYMENT LINK / DYNAMIC QR)
@@ -3207,9 +4171,9 @@ export const Bookings: React.FC = () => {
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
               <div style={{ fontSize: "12.5px", fontWeight: 700, color: "#1e293b", display: "flex", alignItems: "center", gap: "6px" }}>
                 <Users size={14} color="#166534" />
-                <span>Booked Customers for this Departure ({broadcastCustomers.length})</span>
+                <span>Booked Travellers for this Departure ({broadcastRecipients.length})</span>
               </div>
-              {broadcastCustomers.length > 0 && (
+              {broadcastRecipients.length > 0 && (
                 <div style={{ display: "flex", gap: "10px" }}>
                   <button
                     type="button"
@@ -3255,26 +4219,26 @@ export const Bookings: React.FC = () => {
               <div style={{ padding: "20px", textAlign: "center", color: "#64748b", fontSize: "13px", background: "#f8fafc", borderRadius: "8px" }}>
                 Loading departure customers...
               </div>
-            ) : broadcastCustomers.length === 0 ? (
+            ) : broadcastRecipients.length === 0 ? (
               <div style={{ padding: "24px 16px", textAlign: "center", color: "#64748b", fontSize: "13px", background: "#f8fafc", borderRadius: "8px", border: "1px dashed #cbd5e1" }}>
                 <div style={{ fontWeight: 600, color: "#334155", marginBottom: "2px" }}>No Booked Customers for this Departure</div>
                 <div style={{ fontSize: "12px", color: "#94a3b8" }}>Select a departure date with active bookings above to send invites.</div>
               </div>
             ) : (
               <div style={{ maxHeight: "190px", overflowY: "auto", border: "1px solid #e2e8f0", borderRadius: "8px", background: "#ffffff" }}>
-                {broadcastCustomers.map((c, idx) => {
-                  const isSent = broadcastSentIds.includes(c._id);
+                {broadcastRecipients.map((r, idx) => {
+                  const isSent = broadcastSentIds.includes(r.recipientId);
                   const isUpNext = isBroadcastActive && broadcastCurrentIndex === idx;
 
                   return (
                     <div
-                      key={c._id}
+                      key={r.recipientId}
                       style={{
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "space-between",
                         padding: "9px 12px",
-                        borderBottom: idx < broadcastCustomers.length - 1 ? "1px solid #f1f5f9" : "none",
+                        borderBottom: idx < broadcastRecipients.length - 1 ? "1px solid #f1f5f9" : "none",
                         background: isSent ? "#f0fdf4" : isUpNext ? "#fffbeb" : "#ffffff",
                       }}
                     >
@@ -3293,18 +4257,94 @@ export const Bookings: React.FC = () => {
                             fontWeight: 700,
                           }}
                         >
-                          {isSent ? "✓" : (c.name || "T").slice(0, 1).toUpperCase()}
+                          {isSent ? "✓" : (r.name || "T").slice(0, 1).toUpperCase()}
                         </div>
                         <div>
                           <div style={{ fontSize: "13px", fontWeight: 600, color: "#0f172a" }}>
-                            {c.name}
+                            {r.name}
                             <span style={{ fontSize: "11px", color: "#64748b", fontWeight: 400, marginLeft: "6px" }}>
-                              ({c.bookingCode})
+                              ({r.booking.bookingCode}){!r.isLead ? " · Co-Traveller" : ""}
                             </span>
                           </div>
-                          <div style={{ fontSize: "11.5px", color: "#475569" }}>
-                            {c.phone} • {c.travellers} {c.travellers === 1 ? "traveller" : "travellers"}
-                          </div>
+                          {editingRecipientId === r.recipientId ? (
+                            <div style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "4px", flexWrap: "wrap" }}>
+                              <input
+                                type="tel"
+                                value={editingRecipientPhone}
+                                onChange={(e) => setEditingRecipientPhone(e.target.value)}
+                                placeholder="10-digit mobile"
+                                style={{
+                                  width: "135px",
+                                  padding: "4px 8px",
+                                  borderRadius: "6px",
+                                  border: "1px solid #166534",
+                                  fontSize: "12px",
+                                }}
+                              />
+                              <button
+                                type="button"
+                                disabled={savingRecipientPhone}
+                                onClick={() => handleSaveRecipientPhone(r, Boolean(broadcastLink.trim()))}
+                                style={{
+                                  padding: "4px 9px",
+                                  borderRadius: "6px",
+                                  border: "none",
+                                  background: "#0e3820",
+                                  color: "#ffffff",
+                                  fontSize: "11px",
+                                  fontWeight: 600,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                {savingRecipientPhone ? "Saving..." : broadcastLink.trim() ? "Save & Send" : "Save"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingRecipientPhone}
+                                onClick={() => {
+                                  setEditingRecipientId(null);
+                                  setEditingRecipientPhone("");
+                                }}
+                                style={{
+                                  padding: "4px 7px",
+                                  borderRadius: "6px",
+                                  border: "1px solid #cbd5e1",
+                                  background: "#ffffff",
+                                  color: "#475569",
+                                  fontSize: "11px",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "11.5px", color: "#475569", marginTop: "1px" }}>
+                              <span>{r.phone}</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingRecipientId(r.recipientId);
+                                  setEditingRecipientPhone(r.phone);
+                                }}
+                                title="Edit phone number"
+                                style={{
+                                  background: "none",
+                                  border: "none",
+                                  padding: "2px 4px",
+                                  cursor: "pointer",
+                                  color: "#166534",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "3px",
+                                  fontSize: "11px",
+                                  fontWeight: 600,
+                                }}
+                              >
+                                <Pencil size={11} /> Edit
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -3359,10 +4399,12 @@ export const Bookings: React.FC = () => {
                               alert("Please enter WhatsApp group link first.");
                               return;
                             }
-                            openWhatsAppChat(c, broadcastLink.trim());
-                            setBroadcastSentIds((prev) => (prev.includes(c._id) ? prev : [...prev, c._id]));
+                            openWhatsAppChat({ ...r.booking, name: r.name, phone: r.phone }, broadcastLink.trim());
+                            setBroadcastSentIds((prev) =>
+                              prev.includes(r.recipientId) ? prev : [...prev, r.recipientId]
+                            );
                           }}
-                          title={`Send directly to ${c.name}`}
+                          title={`Send directly to ${r.name}`}
                           style={{
                             background: "none",
                             border: "1px solid #cbd5e1",
@@ -3398,18 +4440,18 @@ export const Bookings: React.FC = () => {
               borderTop: "1px solid #e2e8f0",
             }}
           >
-            {isBroadcastActive && broadcastCustomers.length > 1 && (
+            {isBroadcastActive && broadcastRecipients.length > 1 && (
               <div style={{ background: "#f8fafc", padding: "10px 14px", borderRadius: "8px", border: "1px solid #e2e8f0" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", fontWeight: 600, color: "#334155", marginBottom: "6px" }}>
                   <span>Broadcast Progress</span>
                   <span>
-                    {broadcastSentIds.length} of {broadcastCustomers.length} Sent
+                    {broadcastSentIds.length} of {broadcastRecipients.length} Sent
                   </span>
                 </div>
                 <div style={{ width: "100%", height: "6px", background: "#e2e8f0", borderRadius: "3px", overflow: "hidden" }}>
                   <div
                     style={{
-                      width: `${(broadcastSentIds.length / broadcastCustomers.length) * 100}%`,
+                      width: `${(broadcastSentIds.length / broadcastRecipients.length) * 100}%`,
                       height: "100%",
                       background: "#25D366",
                       transition: "width 0.3s ease",
@@ -3452,11 +4494,11 @@ export const Bookings: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleMetaBroadcastAll}
-                  disabled={metaBroadcasting || loadingBroadcastCustomers || broadcastCustomers.length === 0}
+                  disabled={metaBroadcasting || loadingBroadcastCustomers || broadcastRecipients.length === 0}
                   className="admin-btn admin-btn-primary"
                   style={{
-                    background: broadcastCustomers.length > 0 ? "#0e3820" : "#94a3b8",
-                    borderColor: broadcastCustomers.length > 0 ? "#0e3820" : "#94a3b8",
+                    background: broadcastRecipients.length > 0 ? "#0e3820" : "#94a3b8",
+                    borderColor: broadcastRecipients.length > 0 ? "#0e3820" : "#94a3b8",
                     color: "#ffffff",
                     display: "inline-flex",
                     alignItems: "center",
@@ -3471,7 +4513,7 @@ export const Bookings: React.FC = () => {
                 </button>
               )}
 
-              {isBroadcastActive && broadcastCurrentIndex < broadcastCustomers.length ? (
+              {isBroadcastActive && broadcastCurrentIndex < broadcastRecipients.length ? (
                 <button
                   type="button"
                   onClick={handleSendNextCustomer}
@@ -3488,11 +4530,11 @@ export const Bookings: React.FC = () => {
                 >
                   <Send size={15} />
                   <span>
-                    Open Next Customer ({broadcastCurrentIndex + 1}/{broadcastCustomers.length}:{" "}
-                    {broadcastCustomers[broadcastCurrentIndex]?.name || ""})
+                    Open Next Traveller ({broadcastCurrentIndex + 1}/{broadcastRecipients.length}:{" "}
+                    {broadcastRecipients[broadcastCurrentIndex]?.name || ""})
                   </span>
                 </button>
-              ) : isBroadcastActive && broadcastCurrentIndex >= broadcastCustomers.length ? (
+              ) : isBroadcastActive && broadcastCurrentIndex >= broadcastRecipients.length ? (
                 <div
                   style={{
                     display: "inline-flex",
@@ -3507,17 +4549,17 @@ export const Bookings: React.FC = () => {
                   }}
                 >
                   <CheckCircle size={16} />
-                  <span>All Customers Opened in WhatsApp!</span>
+                  <span>All Travellers Opened in WhatsApp!</span>
                 </div>
               ) : (
                 <button
                   type="button"
                   onClick={handleStartBroadcast}
-                  disabled={loadingBroadcastCustomers || broadcastCustomers.length === 0}
+                  disabled={loadingBroadcastCustomers || broadcastRecipients.length === 0}
                   className="admin-btn admin-btn-primary"
                   style={{
-                    background: broadcastCustomers.length > 0 ? "#25D366" : "#94a3b8",
-                    borderColor: broadcastCustomers.length > 0 ? "#25D366" : "#94a3b8",
+                    background: broadcastRecipients.length > 0 ? "#25D366" : "#94a3b8",
+                    borderColor: broadcastRecipients.length > 0 ? "#25D366" : "#94a3b8",
                     color: "#ffffff",
                     display: "inline-flex",
                     alignItems: "center",
@@ -3526,13 +4568,13 @@ export const Bookings: React.FC = () => {
                     fontSize: "13.5px",
                     fontWeight: 700,
                     borderRadius: "8px",
-                    cursor: broadcastCustomers.length > 0 ? "pointer" : "not-allowed",
-                    boxShadow: broadcastCustomers.length > 0 ? "0 2px 8px rgba(37, 211, 102, 0.35)" : "none",
+                    cursor: broadcastRecipients.length > 0 ? "pointer" : "not-allowed",
+                    boxShadow: broadcastRecipients.length > 0 ? "0 2px 8px rgba(37, 211, 102, 0.35)" : "none",
                   }}
                 >
                   <MessageCircle size={16} />
                   <span>
-                    Send Invite to All Customers ({broadcastCustomers.length})
+                    Send Invite to All Travellers ({broadcastRecipients.length})
                   </span>
                 </button>
               )}

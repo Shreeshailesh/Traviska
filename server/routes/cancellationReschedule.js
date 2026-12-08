@@ -1425,7 +1425,10 @@ module.exports = function cancellationRescheduleRoutes({ authMiddleware, adminMi
         process.env.PAYMENT_GATEWAY_PROVIDER ||
         (isRazorpayGatewayConfigured() ? "razorpay" : "")
       ).trim();
-      const hasLiveGateway = Boolean(activeProvider && activeProvider !== "simulator");
+      const isDirectOfflineBooking =
+        Boolean(booking.isPrivateTrip) ||
+        (!booking.paymentId && ["UPI", "Bank Transfer", "Cash"].includes(booking.paymentMethod));
+      const hasLiveGateway = Boolean(activeProvider && activeProvider !== "simulator" && !isDirectOfflineBooking);
 
       if (hasLiveGateway) {
         try {
@@ -1491,9 +1494,13 @@ module.exports = function cancellationRescheduleRoutes({ authMiddleware, adminMi
         booking.refundInitiatedAt = booking.refundInitiatedAt || new Date();
         await booking.save();
 
-        await notifyCustomerRefundInitiated({
-          refundRef: booking.refundReference || lockedReq.requestCode || "Approved",
-        });
+        // For private trips / direct offline payouts, do not send a premature "Refund Initiated" message;
+        // customer receives the refunded invoice & completed message once Admin enters UTR or Cash payout.
+        if (!isDirectOfflineBooking) {
+          await notifyCustomerRefundInitiated({
+            refundRef: booking.refundReference || lockedReq.requestCode || "Approved",
+          });
+        }
 
         await sendStaffAlertEmail({
           eventType: "Refund Approved — Manual Payout Required",
@@ -1533,9 +1540,11 @@ module.exports = function cancellationRescheduleRoutes({ authMiddleware, adminMi
   // Admin: Record verified manual refund completion
   router.post("/api/admin/bookings/:id/manual-refund-complete", authMiddleware, adminMiddleware, async (req, res) => {
     try {
-      const { refundReference, refundAmount } = req.body || {};
-      if (!String(refundReference || "").trim()) {
-        return res.status(400).json({ success: false, message: "Verified bank/gateway refund reference is required." });
+      const { refundReference, refundMethod = "UPI", refundAmount } = req.body || {};
+      const isCashRefund = String(refundMethod || "").toLowerCase() === "cash";
+      const resolvedRef = String(refundReference || "").trim() || (isCashRefund ? "Cash Refund" : "");
+      if (!resolvedRef) {
+        return res.status(400).json({ success: false, message: "Verified UPI/bank UTR reference is required (or select Cash)." });
       }
       const booking = await Booking.findById(req.params.id);
       if (!booking) return res.status(404).json({ success: false, message: "Booking not found" });
@@ -1573,7 +1582,7 @@ module.exports = function cancellationRescheduleRoutes({ authMiddleware, adminMi
       booking.refundAmount = finalAmount;
       booking.refundStatus = "Processed";
       booking.refundState = "Completed";
-      booking.refundReference = String(refundReference).trim();
+      booking.refundReference = isCashRefund && resolvedRef === "Cash Refund" ? "Cash Refund" : `${refundMethod ? `${refundMethod}: ` : ""}${resolvedRef}`;
       booking.refundCompletedAt = new Date();
       await booking.save();
 

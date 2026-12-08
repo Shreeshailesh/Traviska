@@ -10,15 +10,12 @@ import {
   Users,
   Activity,
   Leaf,
-  Star,
   Camera,
-  User,
   ArrowRight,
   ShieldCheck,
   Info,
   MessageCircle,
   X,
-  Send,
   CheckCircle2,
   Loader2,
 } from "lucide-react";
@@ -496,119 +493,114 @@ function TripDetails() {
         jsonLd={tripJsonLd}
       />
       {/* ============================================================
-          MAIN CONTENT (HERO + 2-COL SUBGRID ON LEFT, STICKY BOOKING ON RIGHT)
+          MAIN CONTENT (FULL-WIDTH HERO + EDITORIAL LEFT + STICKY RIGHT)
           ============================================================ */}
-      <div className="trip-main-container">
-        {/* LEFT COLUMN */}
-        <div className="trip-left-column">
-          {/* 1. ROUNDED HERO CARD */}
-          <section className="trip-hero-banner">
-            <img
-              src={trip.image || FALLBACK_MOMENTS[0]}
-              alt={trip.title}
-              className="trip-banner-bg"
-            />
-            <div className="trip-banner-overlay" />
+      <div className="trip-page-shell">
+        {/* 1. FULL-WIDTH EDITORIAL HERO BANNER */}
+        <section className="trip-hero-banner">
+          <img
+            src={trip.image || FALLBACK_MOMENTS[0]}
+            alt={trip.title}
+            className="trip-banner-bg"
+          />
+          <div className="trip-banner-overlay" />
 
-            <div className="trip-banner-inner lx-hero-stagger-1">
+          <div className="trip-banner-inner lx-hero-stagger-1">
+            <div className="trip-banner-top-row">
               <Link to="/trips" className="trip-back-pill">
-                <ArrowLeft size={16} />
+                <ArrowLeft size={15} />
                 <span>Back to Trips</span>
               </Link>
+              <span className="trip-banner-verified-pill">
+                <ShieldCheck size={14} />
+                <span>Captain-Led Expedition</span>
+              </span>
+            </div>
 
-              <div className="trip-banner-header-row">
-                <div className="lx-hero-stagger-2">
-                  <div className="trip-banner-location">
-                    <MapPin size={15} className="banner-pin-icon" />
-                    <span>{trip.location || "Scenic Expedition"}</span>
-                  </div>
-                  <h1 className="trip-banner-title">{trip.title}</h1>
-                  {trip.duration && (
-                    <div className="trip-banner-duration">{trip.duration}</div>
-                  )}
+            <div className="trip-banner-header-row">
+              <div className="lx-hero-stagger-2">
+                <div className="trip-banner-location">
+                  <MapPin size={15} className="banner-pin-icon" />
+                  <span>{trip.location || "Scenic Expedition"}</span>
                 </div>
-
-                <div className="trip-banner-starting-pill lx-hero-stagger-3">
-                  <span>Starting from ₹{unitPrice.toLocaleString("en-IN")}</span>
+                <h1 className="trip-banner-title">{trip.title}</h1>
+                <div className="trip-banner-meta-strip">
+                  <span>
+                    <Calendar size={14} />
+                    {trip.duration || "2 Days / 1 Night"}
+                  </span>
+                  <span>•</span>
+                  <span>
+                    <Users size={14} />
+                    {selectedSlotData
+                      ? `${selectedSlotData.totalSlots - selectedSlotData.bookedSlots} seats left`
+                      : "12 seats"}
+                  </span>
+                  <span>•</span>
+                  <span>
+                    <Activity size={14} />
+                    Moderate
+                  </span>
+                  <span>•</span>
+                  <span>
+                    <Leaf size={14} />
+                    Nature &amp; Adventure
+                  </span>
                 </div>
               </div>
-            </div>
-          </section>
 
-          {/* 2. 2-COLUMN CONTENT SUB-GRID */}
-          <div className="trip-content-subgrid">
-            <div className="trip-subcol-stack">
-          {/* CARD 1: ABOUT THIS TRIP */}
-          <div className="trip-card-box">
-            <div className="card-box-header">
-              <div className="header-icon-circle green">
-                <Info size={18} />
-              </div>
-              <h2 className="card-box-title">About This Trip</h2>
-            </div>
-
-            <div className="trip-description-text">
-              {(() => {
-                const rawDesc = (
-                  trip.description ||
-                  "Experience the misty hills, lush forests, and serene landscapes, a perfect getaway for nature lovers and adventure seekers."
-                ).trim();
-                // If admin wrote paragraphs separated by newlines, preserve them;
-                // otherwise break a multi-sentence wall of text after 2 sentences for readability.
-                const explicitParas = rawDesc.split(/\n+/).map((p: string) => p.trim()).filter(Boolean);
-                const paras =
-                  explicitParas.length > 1
-                    ? explicitParas
-                    : (() => {
-                        const sentences = rawDesc.match(/[^.!?]+[.!?]+/g);
-                        if (sentences && sentences.length >= 2) {
-                          return [sentences[0].trim(), sentences.slice(1).join(" ").trim()];
-                        }
-                        return [rawDesc];
-                      })();
-                return paras.map((p: string, idx: number) => (
-                  <p key={idx} className={idx === 0 ? "trip-desc-lead" : "trip-desc-body"}>
-                    {p}
-                  </p>
-                ));
-              })()}
-            </div>
-
-            {/* Quick 4-item Specs row */}
-            <div className="trip-specs-row">
-              <div className="trip-spec-item">
-                <Calendar size={17} className="spec-icon" />
-                <span>{trip.duration || "3 Days / 2 Nights"}</span>
-              </div>
-              <div className="trip-spec-item">
-                <Users size={17} className="spec-icon" />
-                <span>
-                  {selectedSlotData
-                    ? `${selectedSlotData.totalSlots - selectedSlotData.bookedSlots} Seats Available`
-                    : "12 Seats"}
-                </span>
-              </div>
-              <div className="trip-spec-item">
-                <Activity size={17} className="spec-icon" />
-                <span>Moderate</span>
-              </div>
-              <div className="trip-spec-item">
-                <Leaf size={17} className="spec-icon" />
-                <span>Nature &amp; Adventure</span>
+              <div className="trip-banner-starting-pill lx-hero-stagger-3">
+                <span className="starting-pill-label">Starting from</span>
+                <div className="starting-pill-row">
+                  <span className="starting-pill-price">₹{unitPrice.toLocaleString("en-IN")}</span>
+                  <span className="starting-pill-unit">/ person</span>
+                </div>
               </div>
             </div>
           </div>
+        </section>
 
-          {/* CARD 2: SELECT TRAVEL DATE */}
-          <div className="trip-card-box">
-            <div className="card-box-header">
-              <div className="header-icon-circle green">
-                <Calendar size={18} />
-              </div>
-              <h2 className="card-box-title">Select Travel Date</h2>
-            </div>
+        <div className="trip-main-container">
+          {/* LEFT COLUMN: COHESIVE EDITORIAL SURFACE */}
+          <div className="trip-left-column">
+            <div className="trip-editorial-surface">
+              {/* SECTION 1: ABOUT THIS TRIP */}
+              <section className="trip-editorial-section">
+                <div className="trip-section-kicker">01 · THE EXPERIENCE</div>
+                <h2 className="trip-section-heading">About This Trip</h2>
 
-            <div className="dates-selector-grid">
+                <div className="trip-description-text">
+                  {(() => {
+                    const rawDesc = (
+                      trip.description ||
+                      "Experience the misty hills, lush forests, and serene landscapes, a perfect getaway for nature lovers and adventure seekers."
+                    ).trim();
+                    const explicitParas = rawDesc.split(/\n+/).map((p: string) => p.trim()).filter(Boolean);
+                    const paras =
+                      explicitParas.length > 1
+                        ? explicitParas
+                        : (() => {
+                            const sentences = rawDesc.match(/[^.!?]+[.!?]+/g);
+                            if (sentences && sentences.length >= 2) {
+                              return [sentences[0].trim(), sentences.slice(1).join(" ").trim()];
+                            }
+                            return [rawDesc];
+                          })();
+                    return paras.map((p: string, idx: number) => (
+                      <p key={idx} className={idx === 0 ? "trip-desc-lead" : "trip-desc-body"}>
+                        {p}
+                      </p>
+                    ));
+                  })()}
+                </div>
+              </section>
+
+              {/* SECTION 2: SELECT TRAVEL DATE */}
+              <section className="trip-editorial-section">
+                <div className="trip-section-kicker">02 · UPCOMING DEPARTURES</div>
+                <h2 className="trip-section-heading">Select Travel Date</h2>
+
+                <div className="dates-selector-grid">
               {slots.length === 0 ? (
                 <div className="no-dates-notice">
                   <p>Upcoming travel dates will be announced shortly.</p>
@@ -661,26 +653,15 @@ function TripDetails() {
                   );
                 })
               )}
-            </div>
-          </div>
-            </div>
+                </div>
+              </section>
 
-            <div className="trip-subcol-stack">
-          {/* CARD 3: TRIP HIGHLIGHTS */}
-          <div className="trip-card-box trip-highlights-editorial">
-            <div className="card-box-header" style={{ marginBottom: "12px", paddingBottom: "12px", borderBottom: "1px solid #eef2ef" }}>
-              <div className="header-icon-circle green">
-                <Star size={17} />
-              </div>
-              <div>
-                <h2 className="card-box-title" style={{ margin: 0 }}>Trip Highlights</h2>
-                <span style={{ fontSize: "12px", color: "#64748b", fontWeight: 500 }}>
-                  Curated experiences included in this itinerary
-                </span>
-              </div>
-            </div>
+              {/* SECTION 3: TRIP HIGHLIGHTS */}
+              <section className="trip-editorial-section">
+                <div className="trip-section-kicker">03 · SIGNATURE EXPERIENCES</div>
+                <h2 className="trip-section-heading">Trip Highlights</h2>
 
-            <div className="highlights-pills-grid">
+                <div className="highlights-pills-grid">
               {(() => {
                 const parsedHighlights = trip.highlights?.trim()
                   ? trip.highlights
@@ -702,12 +683,13 @@ function TripDetails() {
                   </div>
                 ));
               })()}
-            </div>
-          </div>
+                </div>
+              </section>
 
-          {/* CARD 4: TABBED INFORMATION */}
-          <div className="trip-card-box">
-            <div className="trip-tab-pills-row">
+              {/* SECTION 4: DETAILED GUIDE TABS */}
+              <section className="trip-editorial-section trip-editorial-section-last">
+                <div className="trip-section-kicker">04 · TRIP GUIDE</div>
+                <div className="trip-tab-pills-row">
               <button
                 type="button"
                 className={`trip-tab-btn ${
@@ -941,63 +923,90 @@ function TripDetails() {
                 </div>
               )}
             </div>
-          </div>
+              </section>
             </div>
           </div>
-        </div>
 
         {/* RIGHT COLUMN: STICKY BOOKING WIDGET */}
         <div className="trip-right-column">
           <div className="booking-widget-card">
-            <h3 className="booking-widget-title">Book Your Trip</h3>
-            <p className="booking-widget-subtitle">
-              Reserve your seat for this amazing experience.
-            </p>
-
-            <div className="booking-widget-price-row">
-              <div className="widget-price-info">
-                <span className="widget-price-label">Trip Price</span>
-                <span className="widget-price-unit">per person</span>
+            <div className="booking-widget-price-head">
+              <div className="widget-price-inline">
+                <span className="widget-price-value">
+                  ₹{unitPrice.toLocaleString("en-IN")}
+                </span>
+                <span className="widget-price-unit">/ person</span>
               </div>
-              <div className="widget-price-value">
-                ₹{unitPrice.toLocaleString("en-IN")}
+              {selectedSlotData && (
+                <span className="widget-seats-tag">
+                  {selectedSlotData.totalSlots - selectedSlotData.bookedSlots} seats left
+                </span>
+              )}
+            </div>
+
+            <div className="booking-selector-box">
+              {selectedSlotData && (
+                <div className="booking-selector-row">
+                  <div className="selector-row-meta">
+                    <span className="selector-row-label">Departure</span>
+                    <span className="selector-row-val">
+                      {new Date(selectedSlotData.date).toLocaleDateString("en-US", {
+                        weekday: "short",
+                        month: "short",
+                        day: "numeric",
+                        year: "numeric",
+                      })}
+                    </span>
+                  </div>
+                  <Calendar size={15} className="selector-row-icon" />
+                </div>
+              )}
+
+              <div className="booking-selector-row">
+                <div className="selector-row-meta">
+                  <span className="selector-row-label">Travellers</span>
+                  <span className="selector-row-val">
+                    {travellers} {travellers === 1 ? "person" : "people"}
+                  </span>
+                </div>
+
+                <div className="traveller-stepper">
+                  <button
+                    type="button"
+                    className="stepper-btn"
+                    onClick={() =>
+                      setTravellers((prev) => Math.max(1, prev - 1))
+                    }
+                    disabled={travellers <= 1}
+                    aria-label="Decrease travellers"
+                  >
+                    −
+                  </button>
+                  <span className="stepper-count">{travellers}</span>
+                  <button
+                    type="button"
+                    className="stepper-btn"
+                    onClick={() => setTravellers((prev) => prev + 1)}
+                    aria-label="Increase travellers"
+                  >
+                    +
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div className="booking-widget-travellers">
-              <div className="travellers-label">
-                <User size={16} />
-                <span>Select Number of Travellers</span>
-              </div>
-
-              <div className="traveller-stepper">
-                <button
-                  type="button"
-                  className="stepper-btn"
-                  onClick={() =>
-                    setTravellers((prev) => Math.max(1, prev - 1))
-                  }
-                  disabled={travellers <= 1}
-                  aria-label="Decrease travellers"
-                >
-                  −
-                </button>
-                <span className="stepper-count">{travellers}</span>
-                <button
-                  type="button"
-                  className="stepper-btn"
-                  onClick={() => setTravellers((prev) => prev + 1)}
-                  aria-label="Increase travellers"
-                >
-                  +
-                </button>
-              </div>
+            <div className="booking-widget-breakdown">
+              <span>
+                ₹{unitPrice.toLocaleString("en-IN")} × {travellers}{" "}
+                {travellers === 1 ? "traveller" : "travellers"}
+              </span>
+              <span>₹{totalPrice.toLocaleString("en-IN")}</span>
             </div>
 
             <div className="booking-widget-divider" />
 
             <div className="booking-widget-total-row">
-              <span className="widget-total-label">Total Price</span>
+              <span className="widget-total-label">Total</span>
               <span className="widget-total-value">
                 ₹{totalPrice.toLocaleString("en-IN")}
               </span>
@@ -1009,7 +1018,7 @@ function TripDetails() {
               onClick={handleBooking}
             >
               <span>Book Now</span>
-              <ArrowRight size={18} />
+              <ArrowRight size={16} />
             </button>
 
             <button
@@ -1017,21 +1026,17 @@ function TripDetails() {
               className="trip-enquire-btn"
               onClick={openEnquiryModal}
             >
-              <MessageCircle size={16} />
+              <MessageCircle size={15} />
               <span>Ask Questions / Custom Dates</span>
             </button>
 
             <div className="booking-widget-trust-note">
-              <span>Instant Confirmation</span>
-              <span>•</span>
-              <span>Verified Trip Captains</span>
-            </div>
-
-            <div className="booking-trust-badge">
-              <ShieldCheck size={16} className="trust-shield-icon" />
-              <span>Secure &amp; hassle-free booking</span>
+              <span>Instant confirmation</span>
+              <span>·</span>
+              <span>Verified trip captain</span>
             </div>
           </div>
+        </div>
         </div>
       </div>
 
@@ -1169,14 +1174,14 @@ function TripDetails() {
           <div
             style={{
               width: "100%",
-              maxWidth: "500px",
+              maxWidth: "480px",
               maxHeight: "90vh",
               overflowY: "auto",
-              background: "#0d1b11",
-              border: "1px solid rgba(168, 224, 99, 0.3)",
+              background: "#ffffff",
+              border: "1px solid #d5e6cf",
               borderRadius: "20px",
-              boxShadow: "0 25px 50px rgba(0,0,0,0.5)",
-              color: "#ffffff",
+              boxShadow: "0 24px 60px rgba(13, 43, 23, 0.22)",
+              color: "#0d2b17",
               display: "flex",
               flexDirection: "column",
             }}
@@ -1185,31 +1190,32 @@ function TripDetails() {
             <div
               style={{
                 padding: "20px 24px",
-                background: "linear-gradient(135deg, #092312 0%, #164e27 100%)",
-                borderBottom: "1px solid rgba(255,255,255,0.1)",
+                background: "#e4f2dc",
+                borderBottom: "1px solid #cce3bf",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
+                gap: "12px",
               }}
             >
               <div>
-                <h3 style={{ margin: 0, fontSize: "17px", fontWeight: "800", color: "#ffffff" }}>
+                <h3 style={{ margin: 0, fontSize: "17px", fontWeight: "700", color: "#0d2b17" }}>
                   Enquire About {trip?.title}
                 </h3>
-                <p style={{ margin: "2px 0 0", fontSize: "12px", color: "#a8e063" }}>
-                  Ask about custom group batches, departure dates or itinerary details
+                <p style={{ margin: "3px 0 0", fontSize: "12.5px", color: "#2f6a2b" }}>
+                  Ask about custom group batches, departure dates, or itinerary details
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsEnquireModalOpen(false)}
                 style={{
-                  background: "rgba(255,255,255,0.1)",
+                  background: "#d5ebd0",
                   border: "none",
                   borderRadius: "50%",
-                  width: "30px",
-                  height: "30px",
-                  color: "#ffffff",
+                  width: "32px",
+                  height: "32px",
+                  color: "#0d2b17",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -1222,26 +1228,26 @@ function TripDetails() {
             </div>
 
             {/* Modal Body */}
-            <div style={{ padding: "24px" }}>
+            <div style={{ padding: "22px 24px 24px" }}>
               {enquirySuccessId ? (
                 <div style={{ textAlign: "center", padding: "16px 0" }}>
-                  <CheckCircle2 size={42} color="#34d399" style={{ margin: "0 auto 12px" }} />
-                  <h4 style={{ fontSize: "18px", fontWeight: "700", color: "#34d399", margin: "0 0 6px" }}>
+                  <CheckCircle2 size={42} color="#2f6a2b" style={{ margin: "0 auto 12px" }} />
+                  <h4 style={{ fontSize: "18px", fontWeight: "700", color: "#0d2b17", margin: "0 0 6px" }}>
                     Enquiry Submitted!
                   </h4>
-                  <p style={{ fontSize: "13px", color: "#cbd5e1", margin: "0 0 16px" }}>
-                    Reference ID: <strong style={{ color: "#a8e063" }}>#{enquirySuccessId}</strong>. A Traviska travel consultant will reach out via WhatsApp / phone shortly.
+                  <p style={{ fontSize: "13.5px", color: "#2d4a34", margin: "0 0 18px", lineHeight: 1.55 }}>
+                    Reference ID: <strong style={{ color: "#16391d" }}>#{enquirySuccessId}</strong>. A Traviska travel consultant will reach out via WhatsApp / phone shortly.
                   </p>
                   <button
                     type="button"
                     onClick={() => setIsEnquireModalOpen(false)}
                     style={{
-                      background: "#164e27",
-                      border: "none",
-                      color: "#ffffff",
-                      padding: "10px 24px",
-                      borderRadius: "10px",
-                      fontSize: "13px",
+                      background: "#a8e063",
+                      border: "1px solid #8bc946",
+                      color: "#0d2b17",
+                      padding: "10px 26px",
+                      borderRadius: "999px",
+                      fontSize: "13.5px",
                       fontWeight: "700",
                       cursor: "pointer",
                     }}
@@ -1252,7 +1258,7 @@ function TripDetails() {
               ) : (
                 <form onSubmit={handleEnquirySubmit} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
                   <div>
-                    <label style={{ display: "block", fontSize: "12px", fontWeight: "700", color: "#cbd5e1", marginBottom: "4px" }}>
+                    <label style={{ display: "block", fontSize: "12px", fontWeight: "600", color: "#1d4323", marginBottom: "5px" }}>
                       Your Full Name *
                     </label>
                     <input
@@ -1266,10 +1272,10 @@ function TripDetails() {
                         width: "100%",
                         padding: "10px 14px",
                         borderRadius: "10px",
-                        background: "rgba(0,0,0,0.4)",
-                        border: "1px solid rgba(255,255,255,0.15)",
-                        color: "#ffffff",
-                        fontSize: "13px",
+                        background: "#ffffff",
+                        border: "1px solid #c5dfc0",
+                        color: "#0d2b17",
+                        fontSize: "13.5px",
                         boxSizing: "border-box",
                         outline: "none",
                       }}
@@ -1278,7 +1284,7 @@ function TripDetails() {
 
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
                     <div>
-                      <label style={{ display: "block", fontSize: "12px", fontWeight: "700", color: "#cbd5e1", marginBottom: "4px" }}>
+                      <label style={{ display: "block", fontSize: "12px", fontWeight: "600", color: "#1d4323", marginBottom: "5px" }}>
                         Phone / WhatsApp *
                       </label>
                       <input
@@ -1291,10 +1297,10 @@ function TripDetails() {
                           width: "100%",
                           padding: "10px 14px",
                           borderRadius: "10px",
-                          background: "rgba(0,0,0,0.4)",
-                          border: "1px solid rgba(255,255,255,0.15)",
-                          color: "#ffffff",
-                          fontSize: "13px",
+                          background: "#ffffff",
+                          border: "1px solid #c5dfc0",
+                          color: "#0d2b17",
+                          fontSize: "13.5px",
                           boxSizing: "border-box",
                           outline: "none",
                         }}
@@ -1302,7 +1308,7 @@ function TripDetails() {
                     </div>
 
                     <div>
-                      <label style={{ display: "block", fontSize: "12px", fontWeight: "700", color: "#cbd5e1", marginBottom: "4px" }}>
+                      <label style={{ display: "block", fontSize: "12px", fontWeight: "600", color: "#1d4323", marginBottom: "5px" }}>
                         Email Address *
                       </label>
                       <input
@@ -1315,10 +1321,10 @@ function TripDetails() {
                           width: "100%",
                           padding: "10px 14px",
                           borderRadius: "10px",
-                          background: "rgba(0,0,0,0.4)",
-                          border: "1px solid rgba(255,255,255,0.15)",
-                          color: "#ffffff",
-                          fontSize: "13px",
+                          background: "#ffffff",
+                          border: "1px solid #c5dfc0",
+                          color: "#0d2b17",
+                          fontSize: "13.5px",
                           boxSizing: "border-box",
                           outline: "none",
                         }}
@@ -1327,7 +1333,7 @@ function TripDetails() {
                   </div>
 
                   <div>
-                    <label style={{ display: "block", fontSize: "12px", fontWeight: "700", color: "#cbd5e1", marginBottom: "4px" }}>
+                    <label style={{ display: "block", fontSize: "12px", fontWeight: "600", color: "#1d4323", marginBottom: "5px" }}>
                       Preferred Travel Date (Calendar)
                     </label>
                     <input
@@ -1339,19 +1345,19 @@ function TripDetails() {
                         width: "100%",
                         padding: "10px 14px",
                         borderRadius: "10px",
-                        background: "rgba(0,0,0,0.4)",
-                        border: "1px solid rgba(255,255,255,0.15)",
-                        color: "#ffffff",
-                        fontSize: "13px",
+                        background: "#ffffff",
+                        border: "1px solid #c5dfc0",
+                        color: "#0d2b17",
+                        fontSize: "13.5px",
                         boxSizing: "border-box",
                         outline: "none",
-                        colorScheme: "dark",
+                        colorScheme: "light",
                       }}
                     />
                   </div>
 
                   <div>
-                    <label style={{ display: "block", fontSize: "12px", fontWeight: "700", color: "#cbd5e1", marginBottom: "4px" }}>
+                    <label style={{ display: "block", fontSize: "12px", fontWeight: "600", color: "#1d4323", marginBottom: "5px" }}>
                       Questions / Custom Requirements
                     </label>
                     <textarea
@@ -1363,10 +1369,10 @@ function TripDetails() {
                         width: "100%",
                         padding: "10px 14px",
                         borderRadius: "10px",
-                        background: "rgba(0,0,0,0.4)",
-                        border: "1px solid rgba(255,255,255,0.15)",
-                        color: "#ffffff",
-                        fontSize: "13px",
+                        background: "#ffffff",
+                        border: "1px solid #c5dfc0",
+                        color: "#0d2b17",
+                        fontSize: "13.5px",
                         boxSizing: "border-box",
                         outline: "none",
                         resize: "vertical",
@@ -1374,17 +1380,17 @@ function TripDetails() {
                     />
                   </div>
 
-                  <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "8px" }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1.8fr", gap: "10px", marginTop: "6px" }}>
                     <button
                       type="button"
                       onClick={() => setIsEnquireModalOpen(false)}
                       style={{
-                        padding: "10px 18px",
+                        padding: "11px 16px",
                         borderRadius: "10px",
-                        border: "1px solid rgba(255,255,255,0.2)",
-                        background: "transparent",
-                        color: "#cbd5e1",
-                        fontSize: "13px",
+                        border: "1px solid #e2e8e0",
+                        background: "#f4f6f3",
+                        color: "#334155",
+                        fontSize: "13.5px",
                         fontWeight: "600",
                         cursor: "pointer",
                       }}
@@ -1395,15 +1401,16 @@ function TripDetails() {
                       type="submit"
                       disabled={isSubmittingEnquiry}
                       style={{
-                        padding: "10px 22px",
+                        padding: "11px 20px",
                         borderRadius: "10px",
                         border: "none",
-                        background: "linear-gradient(135deg, #164e27 0%, #22c55e 100%)",
+                        background: "#16391d",
                         color: "#ffffff",
-                        fontSize: "13px",
-                        fontWeight: "700",
+                        fontSize: "13.5px",
+                        fontWeight: "600",
                         display: "inline-flex",
                         alignItems: "center",
+                        justifyContent: "center",
                         gap: "6px",
                         cursor: isSubmittingEnquiry ? "not-allowed" : "pointer",
                         opacity: isSubmittingEnquiry ? 0.6 : 1,
@@ -1415,10 +1422,7 @@ function TripDetails() {
                           <span>Sending...</span>
                         </>
                       ) : (
-                        <>
-                          <Send size={14} />
-                          <span>Submit Request</span>
-                        </>
+                        <span>Send Enquiry</span>
                       )}
                     </button>
                   </div>

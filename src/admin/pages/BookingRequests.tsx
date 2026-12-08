@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import axios from "axios";
 import { RefreshCw, CheckCircle2, XCircle, Mail, MessageSquare, Search, AlertTriangle } from "lucide-react";
 import { API_BASE_URL } from "../../api";
+import { Modal } from "../ui/Modal";
 
 type TabKey =
   | "ALL"
@@ -21,6 +22,9 @@ export default function BookingRequests() {
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
+  const [manualRefundModalReq, setManualRefundModalReq] = useState<any | null>(null);
+  const [manualRefundMethod, setManualRefundMethod] = useState<"UPI" | "Bank Transfer" | "Cash">("UPI");
+  const [manualRefundRef, setManualRefundRef] = useState<string>("");
 
   const token = localStorage.getItem("token");
 
@@ -104,18 +108,32 @@ export default function BookingRequests() {
     }
   };
 
-  const handleCompleteManualRefund = async (reqItem: any) => {
-    const ref = window.prompt(
-      `Enter verified bank/gateway refund reference for ${reqItem.bookingCode} (₹${reqItem.eligibleRefundAmount || 0}):`
-    );
-    if (!ref || !ref.trim()) return;
-    setBusyId(reqItem._id);
+  const handleCompleteManualRefund = (reqItem: any) => {
+    setManualRefundModalReq(reqItem);
+    setManualRefundMethod("UPI");
+    setManualRefundRef("");
+  };
+
+  const handleSubmitManualRefund = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!manualRefundModalReq) return;
+    if (manualRefundMethod !== "Cash" && !manualRefundRef.trim()) {
+      alert("Please enter the verified UPI / Bank UTR reference.");
+      return;
+    }
+    setBusyId(manualRefundModalReq._id);
     try {
       await axios.post(
-        `${API_BASE_URL}/api/admin/bookings/${reqItem.bookingId}/manual-refund-complete`,
-        { refundReference: ref.trim(), refundAmount: reqItem.eligibleRefundAmount },
+        `${API_BASE_URL}/api/admin/bookings/${manualRefundModalReq.bookingId}/manual-refund-complete`,
+        {
+          refundMethod: manualRefundMethod,
+          refundReference: manualRefundMethod === "Cash" ? manualRefundRef.trim() || "Cash Refund" : manualRefundRef.trim(),
+          refundAmount: manualRefundModalReq.eligibleRefundAmount,
+        },
         { headers: { Authorization: `Bearer ${token}` } }
       );
+      setManualRefundModalReq(null);
+      setManualRefundRef("");
       await load();
     } catch (err: any) {
       alert(err?.response?.data?.message || "Failed to record refund");
@@ -364,6 +382,79 @@ export default function BookingRequests() {
           ))}
         </div>
       )}
+
+      <Modal
+        isOpen={Boolean(manualRefundModalReq)}
+        onClose={() => setManualRefundModalReq(null)}
+        title={`Complete Direct Refund — ${manualRefundModalReq?.bookingCode || ""}`}
+        maxWidth="440px"
+      >
+        {manualRefundModalReq && (
+          <form onSubmit={handleSubmitManualRefund} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+            <div style={{ padding: "10px 12px", borderRadius: "10px", background: "#f0fdf4", border: "1px solid #bbf7d0", fontSize: "13px", color: "#14532d" }}>
+              Eligible Refund Amount: <strong>₹{Number(manualRefundModalReq.eligibleRefundAmount || 0).toLocaleString("en-IN")}</strong>
+            </div>
+
+            <div>
+              <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "6px" }}>
+                Refund Payment Mode *
+              </label>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "8px" }}>
+                {(["UPI", "Bank Transfer", "Cash"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setManualRefundMethod(mode)}
+                    style={{
+                      padding: "8px 10px",
+                      borderRadius: "8px",
+                      border: manualRefundMethod === mode ? "2px solid #0e3820" : "1px solid #cbd5e1",
+                      background: manualRefundMethod === mode ? "#f0fdf4" : "#ffffff",
+                      color: "#0f172a",
+                      fontSize: "12.5px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label style={{ display: "block", fontSize: "13px", fontWeight: 600, marginBottom: "4px" }}>
+                {manualRefundMethod === "Cash" ? "Cash Receipt / Note (Optional)" : "UTR / Transaction Reference *"}
+              </label>
+              <input
+                type="text"
+                required={manualRefundMethod !== "Cash"}
+                placeholder={manualRefundMethod === "Cash" ? "e.g. Handed over in cash (optional)" : "e.g. UTR / UPI Ref #"}
+                value={manualRefundRef}
+                onChange={(e) => setManualRefundRef(e.target.value)}
+                style={{ width: "100%", boxSizing: "border-box", padding: "10px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", fontSize: "13.5px" }}
+              />
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "4px" }}>
+              <button
+                type="button"
+                onClick={() => setManualRefundModalReq(null)}
+                style={{ padding: "9px 14px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer", fontWeight: 600 }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busyId === manualRefundModalReq._id}
+                style={{ padding: "9px 16px", borderRadius: "8px", border: "none", background: "#0e3820", color: "#fff", cursor: "pointer", fontWeight: 600 }}
+              >
+                {busyId === manualRefundModalReq._id ? "Sending..." : "Confirm Refund & Send Invoice"}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </div>
   );
 }
