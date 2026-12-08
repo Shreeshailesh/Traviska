@@ -1429,6 +1429,33 @@ async function sendCaptainAssignmentOrGroupWhatsApp({
     };
   } catch (err) {
     const isPending = Number(err.code) === 132001 || /not exist|translation/i.test(err.message || "");
+    const fallbackGroupTpl = (process.env.WHATSAPP_CAPTAIN_ASSIGNED_GROUP_TEMPLATE || "traviska_captain_assigned_group_v1").trim();
+    if (isPending && resolvedMode === "group" && fallbackGroupTpl && fallbackGroupTpl !== templateName) {
+      try {
+        const fbRes = await sendMetaWhatsAppPayload({
+          phoneNumberId,
+          token,
+          payload: {
+            to: parsedPhone.waDigits,
+            type: "template",
+            template: {
+              name: fallbackGroupTpl,
+              language: { code: langCode },
+              components: [{ type: "body", parameters: bodyParameters }],
+            },
+          },
+        });
+        return {
+          configured: true,
+          status: "API Accepted",
+          messageId: fbRes.messages?.[0]?.id || "",
+          recipient: parsedPhone.e164,
+          templateName: fallbackGroupTpl,
+        };
+      } catch (fbErr) {
+        console.warn(`Captain fallback template ${fallbackGroupTpl} failed:`, fbErr.message);
+      }
+    }
     if (
       isPending &&
       process.env.NODE_ENV !== "production" &&

@@ -2483,7 +2483,25 @@ app.get("/trips/:id", async (req, res) => {
 
 app.delete("/trips/:id", authMiddleware, adminMiddleware, async (req, res) => {
   try {
-    await Trip.findByIdAndDelete(req.params.id);
+    const tripId = req.params.id;
+    if (!mongoose.isValidObjectId(tripId)) {
+      return res.status(400).json({ success: false, message: "Invalid trip ID" });
+    }
+
+    const deletedTrip = await Trip.findByIdAndDelete(tripId);
+    if (!deletedTrip) {
+      return res.status(404).json({ success: false, message: "Trip not found" });
+    }
+
+    const slotIds = await TripSlot.find({ trip: tripId }).distinct("_id");
+    await TripSlot.deleteMany({ trip: tripId });
+    await CaptainAssignment.deleteMany({
+      $or: [
+        { tripId },
+        { trip: tripId },
+        ...(slotIds.length ? [{ slotId: { $in: slotIds } }, { slot: { $in: slotIds } }] : []),
+      ],
+    });
 
     res.json({
       success: true,
@@ -2494,7 +2512,7 @@ app.delete("/trips/:id", authMiddleware, adminMiddleware, async (req, res) => {
 
     res.status(500).json({
       success: false,
-      message: "Failed to delete trip",
+      message: err.message || "Failed to delete trip",
     });
   }
 });

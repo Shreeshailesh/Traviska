@@ -620,15 +620,17 @@ export const Bookings: React.FC = () => {
         { headers: token ? { Authorization: `Bearer ${token}` } : {} }
       );
       if (res.data?.success) {
-        const { sentCount, skippedOptInCount, failedCount, captainSentCount = 0, results } = res.data;
+        const { sentCount, skippedOptInCount, failedCount, captainSentCount = 0, captainResults = [], results } = res.data;
         const sentBookingIds = (results || [])
           .filter((r: any) => r.status === "API Accepted")
           .map((r: any) => r.bookingId);
         if (sentBookingIds.length > 0) {
           setBroadcastSentIds((prev) => Array.from(new Set([...prev, ...sentBookingIds])));
         }
+        const capErr = (captainResults || []).find((c: any) => c.status !== "API Accepted");
+        const capNote = capErr ? ` (Captain: ${capErr.error || capErr.status})` : "";
         setMetaBroadcastSummary(
-          `Meta Cloud API Broadcast: ${sentCount} Customer(s) Sent • ${captainSentCount} Captain(s) Sent • ${skippedOptInCount} Skipped (No Opt-In) • ${failedCount} Failed`
+          `Meta Cloud API Broadcast: ${sentCount} Customer(s) Sent • ${captainSentCount} Captain(s) Sent${capNote} • ${skippedOptInCount} Skipped (No Opt-In) • ${failedCount} Failed`
         );
       }
     } catch (err: any) {

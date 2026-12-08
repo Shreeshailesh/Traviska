@@ -625,15 +625,21 @@ export const Trips: React.FC = () => {
 
   const handleDeleteTrip = async (tripId: string) => {
     if (!window.confirm("Are you sure you want to delete this trip package?")) return;
-    const token = localStorage.getItem("token");
+    const token = localStorage.getItem("token") || localStorage.getItem("adminToken");
     try {
-      await axios.delete(`${API_BASE_URL}/trips/${tripId}`, {
-        headers: { Authorization: `Bearer ${token}` },
+      const res = await axios.delete(`${API_BASE_URL}/trips/${tripId}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
-      fetchTripsAndSlots();
-    } catch (e) {
+      if (res.data?.success) {
+        setTrips((prev) => prev.filter((t) => t._id !== tripId));
+        setSlots((prev) => prev.filter((s: any) => (s.trip?._id || s.trip) !== tripId));
+        fetchTripsAndSlots();
+      } else {
+        alert(res.data?.message || "Failed to delete trip");
+      }
+    } catch (e: any) {
       console.error("Failed to delete trip:", e);
-      alert("Failed to delete trip");
+      alert(e?.response?.data?.message || "Failed to delete trip");
     }
   };
 
@@ -1160,7 +1166,10 @@ export const Trips: React.FC = () => {
                     <div style={{ position: "absolute", top: "12px", right: "12px" }}>
                       <button
                         type="button"
-                        onClick={() => handleDeleteTrip(t._id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteTrip(t._id);
+                        }}
                         title="Delete Trip"
                         style={{
                           width: "30px",
