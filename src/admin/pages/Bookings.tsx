@@ -1169,7 +1169,7 @@ export const Bookings: React.FC = () => {
               pickupLocation: manualPickup,
               paymentMethod: manualPaymentMethod,
               paymentReference: manualPaymentRef.trim() || undefined,
-              paymentConfirmed: true,
+              paymentConfirmed: manualConfirmed,
               paymentOption: manualPaymentOption,
               partialPaidAmount:
                 manualPaymentOption === "partial" && manualPartialAmount.trim()
@@ -1191,7 +1191,7 @@ export const Bookings: React.FC = () => {
               pickupLocationId: manualPickupId || undefined,
               paymentMethod: manualPaymentMethod,
               paymentReference: manualPaymentRef.trim() || undefined,
-              paymentConfirmed: true,
+              paymentConfirmed: manualConfirmed,
               paymentOption: manualPaymentOption,
               partialPaidAmount:
                 manualPaymentOption === "partial" && manualPartialAmount.trim()
