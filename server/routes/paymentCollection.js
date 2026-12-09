@@ -594,13 +594,260 @@ module.exports = function paymentCollectionRoutes({ authMiddleware, adminMiddlew
     }
   });
 
-  // Admin: List checkout payment issues & failed/unreconciled payments
+  const classifyRazorpayPayment = (p, matchedBooking, existing) => {
+    const amt = Number(p.amount || 0);
+    const amtRefunded = Number(p.amount_refunded || 0);
+    const isRefunded = p.status === "refunded" || (amt > 0 && amtRefunded >= amt);
+    const isBookingCompleted =
+      matchedBooking &&
+      matchedBooking.status === "Confirmed" &&
+      matchedBooking.paymentStatus === "Paid";
+
+    if (isRefunded) {
+      return {
+        category: "Refunded",
+        status: "Refunded",
+        isSeen: true,
+        reason: "Payment refunded on Razorpay",
+        razorpayStatus: "refunded",
+      };
+    }
+
+    if (isBookingCompleted) {
+      return {
+        category: "Completed",
+        status: "Completed",
+        isSeen: true,
+        reason: `Payment paid & booking ${matchedBooking.bookingCode || ""} confirmed`.trim(),
+        razorpayStatus: p.status || "captured",
+      };
+    }
+
+    if (p.status === "captured") {
+      const alreadySeen = Boolean(existing?.isSeen);
+      return {
+        category: "Captured",
+        status: existing?.status === "Completed" ? "Completed" : alreadySeen ? "Captured" : "NeedsReview",
+        isSeen: existing?.status === "Completed" ? true : alreadySeen,
+        reason: matchedBooking
+          ? `Payment captured on Razorpay (Booking ${matchedBooking.bookingCode || ""} is ${matchedBooking.status})`
+          : "Payment captured on Razorpay without a confirmed booking",
+        razorpayStatus: "captured",
+      };
+    }
+
+    if (p.status === "created" || p.status === "authorized") {
+      const createdMs = p.created_at ? p.created_at * 1000 : Date.now();
+      const timedOut = Date.now() - createdMs > 15 * 60 * 1000;
+      if (timedOut) {
+        return {
+          category: "Timeout",
+          status: "Timeout",
+          isSeen: true,
+          reason: "Payment started and timed out without completion",
+          razorpayStatus: "timeout",
+        };
+      }
+      const alreadySeen = Boolean(existing?.isSeen);
+      return {
+        category: "Captured",
+        status: alreadySeen ? "Captured" : "NeedsReview",
+        isSeen: alreadySeen,
+        reason: "Payment started on Razorpay (awaiting completion)",
+        razorpayStatus: p.status,
+      };
+    }
+
+    const errText = String(p.error_description || p.error_reason || existing?.reason || "").toLowerCase();
+    if (/time|timeout|expired|in time/.test(errText)) {
+      return {
+        category: "Timeout",
+        status: "Timeout",
+        isSeen: true,
+        reason: p.error_description || existing?.reason || "Payment timed out",
+        razorpayStatus: "failed",
+      };
+    }
+    if (/cancel/.test(errText)) {
+      const alreadySeen = Boolean(existing?.isSeen);
+      return {
+        category: "Cancelled",
+        status: alreadySeen ? "Cancelled" : "NeedsReview",
+        isSeen: alreadySeen,
+        reason: p.error_description || existing?.reason || "Customer cancelled the payment",
+        razorpayStatus: "failed",
+      };
+    }
+
+    const alreadySeen = Boolean(existing?.isSeen);
+    return {
+      category: "Failed",
+      status: alreadySeen ? "Failed" : "NeedsReview",
+      isSeen: alreadySeen,
+      reason: p.error_description || p.error_reason || existing?.reason || "Razorpay payment failed",
+      razorpayStatus: "failed",
+    };
+  };
+
+  const syncRazorpayPaymentIssues = async () => {
+    try {
+      const adapter = getGatewayAdapter("razorpay");
+      const client = adapter.getClient();
+      const Booking = require("../models/Booking");
+
+      const rzpList = await client.payments.all({ count: 50 });
+      const items = Array.isArray(rzpList?.items) ? rzpList.items : [];
+      const orderIds = items.map((p) => String(p.order_id || "")).filter(Boolean);
+      const paymentIds = items.map((p) => String(p.id || "")).filter(Boolean);
+
+      const bookings = await Booking.find({
+        $or: [
+          ...(orderIds.length ? [{ orderId: { $in: orderIds } }] : []),
+          ...(paymentIds.length ? [{ paymentReference: { $in: paymentIds } }] : []),
+        ],
+      })
+        .select("_id bookingCode orderId paymentReference status paymentStatus refundStatus refundAmount")
+        .lean();
+
+      const bookingByOrder = new Map();
+      const bookingByPayment = new Map();
+      for (const b of bookings) {
+        if (b.orderId) bookingByOrder.set(String(b.orderId), b);
+        if (b.paymentReference) bookingByPayment.set(String(b.paymentReference), b);
+      }
+
+      for (const p of items) {
+        const payId = String(p.id || "").trim();
+        const ordId = String(p.order_id || payId).trim();
+        if (!payId) continue;
+
+        const amt = Number(p.amount || 0);
+        const amtRefunded = Number(p.amount_refunded || 0);
+        const matchedBooking = bookingByPayment.get(payId) || bookingByOrder.get(ordId) || null;
+        const existing = await PaymentIssue.findOne({
+          $or: [{ orderId: ordId }, { paymentId: payId }],
+        });
+
+        const classified = classifyRazorpayPayment(p, matchedBooking, existing);
+        const baseDetails = {
+          ...(existing?.details || {}),
+          amount: amt,
+          amountRefunded: amtRefunded,
+          currency: p.currency || "INR",
+          email: p.email || existing?.details?.email || "",
+          contact: p.contact || existing?.details?.contact || "",
+          method: p.method || existing?.details?.method || "",
+          razorpayStatus: classified.razorpayStatus,
+          errorCode: p.error_code || existing?.details?.errorCode || "",
+          errorSource: p.error_source || existing?.details?.errorSource || "",
+          errorStep: p.error_step || existing?.details?.errorStep || "",
+          bookingId: matchedBooking?._id ? String(matchedBooking._id) : existing?.details?.bookingId || "",
+          bookingCode: matchedBooking?.bookingCode || existing?.details?.bookingCode || "",
+          razorpayCreatedAt: p.created_at ? new Date(p.created_at * 1000).toISOString() : undefined,
+          syncedAt: new Date().toISOString(),
+        };
+
+        if (existing) {
+          existing.paymentId = payId;
+          existing.category = classified.category;
+          existing.status = classified.status;
+          existing.isSeen = classified.isSeen;
+          existing.reason = classified.reason;
+          existing.details = baseDetails;
+          await existing.save();
+        } else {
+          await PaymentIssue.create({
+            orderId: ordId,
+            paymentId: payId,
+            category: classified.category,
+            status: classified.status,
+            isSeen: classified.isSeen,
+            reason: classified.reason,
+            details: baseDetails,
+          });
+        }
+      }
+
+      // Auto-timeout any older local "created"/"authorized" PaymentIssues (>15 mins)
+      const fifteenMinsAgo = new Date(Date.now() - 15 * 60 * 1000);
+      await PaymentIssue.updateMany(
+        {
+          "details.razorpayStatus": { $in: ["created", "authorized"] },
+          createdAt: { $lt: fifteenMinsAgo },
+          status: { $nin: ["Completed", "Refunded", "Timeout"] },
+        },
+        {
+          $set: {
+            category: "Timeout",
+            status: "Timeout",
+            isSeen: true,
+            "details.razorpayStatus": "timeout",
+          },
+        }
+      );
+    } catch (syncErr) {
+      console.warn("Razorpay PaymentIssue sync skipped/failed:", syncErr?.message || syncErr);
+    }
+  };
+
+  // Admin: List checkout payment issues & failed/unreconciled payments (with live Razorpay sync)
   router.get("/api/admin/payment-issues", authMiddleware, adminMiddleware, async (req, res) => {
     try {
-      const issues = await PaymentIssue.find().sort({ createdAt: -1 }).limit(100).lean();
+      if (String(req.query.sync || "1") !== "0") {
+        await syncRazorpayPaymentIssues();
+      }
+      const issues = await PaymentIssue.find().sort({ createdAt: -1 }).limit(150).lean();
       return res.json({ success: true, issues });
     } catch (err) {
       return res.status(500).json({ success: false, message: err.message || "Failed to load payment issues" });
+    }
+  });
+
+  // Admin: Sync a single PaymentIssue directly from Razorpay
+  router.post("/api/admin/payment-issues/:id/sync", authMiddleware, adminMiddleware, async (req, res) => {
+    try {
+      const issue = await PaymentIssue.findById(req.params.id);
+      if (!issue) {
+        return res.status(404).json({ success: false, message: "Payment issue not found" });
+      }
+      if (!issue.paymentId || !String(issue.paymentId).startsWith("pay_")) {
+        return res.status(400).json({ success: false, message: "No valid Razorpay paymentId to sync." });
+      }
+      const adapter = getGatewayAdapter("razorpay");
+      const client = adapter.getClient();
+      const p = await client.payments.fetch(issue.paymentId);
+      const Booking = require("../models/Booking");
+      const matchedBooking = await Booking.findOne({
+        $or: [{ orderId: issue.orderId }, { paymentReference: issue.paymentId }],
+      })
+        .select("_id bookingCode status paymentStatus")
+        .lean();
+
+      const classified = classifyRazorpayPayment(p, matchedBooking, issue);
+      issue.category = classified.category;
+      issue.status = classified.status;
+      issue.isSeen = classified.isSeen;
+      issue.reason = classified.reason;
+
+      issue.details = {
+        ...(issue.details || {}),
+        amount: Number(p.amount || 0),
+        amountRefunded: Number(p.amount_refunded || 0),
+        razorpayStatus: classified.razorpayStatus,
+        method: p.method || issue.details?.method || "",
+        email: p.email || issue.details?.email || "",
+        contact: p.contact || issue.details?.contact || "",
+        bookingId: matchedBooking?._id ? String(matchedBooking._id) : "",
+        bookingCode: matchedBooking?.bookingCode || "",
+        syncedAt: new Date().toISOString(),
+      };
+      await issue.save();
+      return res.json({ success: true, issue });
+    } catch (err) {
+      return res.status(400).json({
+        success: false,
+        message: err?.error?.description || err?.message || "Failed to sync payment from Razorpay",
+      });
     }
   });
 
@@ -631,7 +878,7 @@ module.exports = function paymentCollectionRoutes({ authMiddleware, adminMiddlew
             : { notes: { orderId: issue.orderId, resolvedBy: req.user?.email || "Admin" } }
         );
         issue.status = "Refunded";
-      } else if (["NeedsReview", "Resolved", "Refunded"].includes(status)) {
+      } else if (["NeedsReview", "Captured", "Completed", "Cancelled", "Refunded", "Resolved"].includes(status)) {
         issue.status = status;
       }
 
@@ -647,6 +894,49 @@ module.exports = function paymentCollectionRoutes({ authMiddleware, adminMiddlew
     } catch (err) {
       const msg = err?.error?.description || err?.message || "Failed to update payment issue";
       return res.status(err?.statusCode || 400).json({ success: false, message: msg });
+    }
+  });
+
+  // Admin: Auto-mark all Needs Action items as seen and move each to its respective section
+  router.post("/api/admin/payment-issues/mark-failed-viewed", authMiddleware, adminMiddleware, async (_req, res) => {
+    try {
+      const candidates = await PaymentIssue.find({ status: "NeedsReview" });
+
+      let updatedCount = 0;
+      for (const doc of candidates) {
+        const txt = String(doc.reason || "").toLowerCase();
+        const rzp = String(doc.details?.razorpayStatus || "").toLowerCase();
+        const nextCat =
+          doc.category ||
+          (rzp === "refunded"
+            ? "Refunded"
+            : rzp === "captured" || rzp === "created" || rzp === "authorized" || /captured/.test(txt)
+              ? "Captured"
+              : /time|timeout|expired|in time/.test(txt)
+                ? "Timeout"
+                : /cancel/.test(txt)
+                  ? "Cancelled"
+                  : "Failed");
+        doc.category = nextCat;
+        doc.status = nextCat;
+        doc.isSeen = true;
+        await doc.save();
+        updatedCount += 1;
+      }
+
+      return res.json({ success: true, updatedCount });
+    } catch (err) {
+      return res.status(500).json({ success: false, message: err.message || "Failed to mark issues viewed" });
+    }
+  });
+
+  // Admin: Clear old Resolved / Cancelled checkout issue logs
+  router.delete("/api/admin/payment-issues/resolved", authMiddleware, adminMiddleware, async (_req, res) => {
+    try {
+      const result = await PaymentIssue.deleteMany({ status: { $in: ["Resolved", "Cancelled"] } });
+      return res.json({ success: true, deletedCount: result.deletedCount || 0 });
+    } catch (err) {
+      return res.status(500).json({ success: false, message: err.message || "Failed to clear resolved issues" });
     }
   });
 
@@ -760,20 +1050,24 @@ module.exports = function paymentCollectionRoutes({ authMiddleware, adminMiddlew
         } else if (payEntity.id || payEntity.order_id) {
           const rzpOrderId = String(payEntity.order_id || payEntity.id).trim();
           const rzpPaymentId = String(payEntity.id || rzpOrderId).trim();
+          const failClassified = classifyRazorpayPayment(payEntity, null, null);
           await PaymentIssue.findOneAndUpdate(
             { orderId: rzpOrderId },
             {
               $setOnInsert: {
                 orderId: rzpOrderId,
                 paymentId: rzpPaymentId,
-                reason: payEntity.error_description || payEntity.error_reason || "Razorpay payment failed",
-                status: "NeedsReview",
+                category: failClassified.category,
+                reason: failClassified.reason,
+                status: failClassified.status,
+                isSeen: failClassified.isSeen,
                 details: {
                   amount: Number(payEntity.amount || 0),
                   currency: payEntity.currency || "INR",
                   email: payEntity.email || "",
                   contact: payEntity.contact || "",
                   method: payEntity.method || "",
+                  razorpayStatus: failClassified.razorpayStatus,
                   errorCode: payEntity.error_code || "",
                   errorSource: payEntity.error_source || "",
                   errorStep: payEntity.error_step || "",
@@ -787,10 +1081,27 @@ module.exports = function paymentCollectionRoutes({ authMiddleware, adminMiddlew
         }
       }
 
-      if (eventName === "refund.processed") {
+      if (eventName === "refund.processed" || eventName === "payment.refunded") {
         const refEntity = payload?.payload?.refund?.entity || {};
+        const payEntity = payload?.payload?.payment?.entity || {};
         const refundId = refEntity.id || "";
+        const refundPaymentId = refEntity.payment_id || payEntity.id || "";
         const bookingId = refEntity.notes?.bookingId || "";
+        if (refundPaymentId) {
+          await PaymentIssue.updateMany(
+            { paymentId: refundPaymentId },
+            {
+              $set: {
+                category: "Refunded",
+                status: "Refunded",
+                isSeen: true,
+                reason: "Payment refunded on Razorpay",
+                "details.razorpayStatus": "refunded",
+                ...(refundId ? { "details.refundId": refundId } : {}),
+              },
+            }
+          );
+        }
         if (bookingId || refundId) {
           const Booking = require("../models/Booking");
           const Invoice = require("../models/Invoice");

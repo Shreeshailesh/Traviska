@@ -17,8 +17,17 @@ const paymentIssueSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ["NeedsReview", "Resolved", "Refunded"],
+      enum: ["NeedsReview", "Captured", "Completed", "Cancelled", "Timeout", "Failed", "Refunded", "Resolved"],
       default: "NeedsReview",
+    },
+    category: {
+      type: String,
+      enum: ["Captured", "Completed", "Cancelled", "Timeout", "Failed", "Refunded"],
+      default: "Failed",
+    },
+    isSeen: {
+      type: Boolean,
+      default: false,
     },
     details: {
       type: mongoose.Schema.Types.Mixed,

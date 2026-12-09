@@ -12,6 +12,7 @@ import {
   X,
   LogOut,
   ChevronDown,
+  TrendingUp,
 } from "lucide-react";
 import { getSuperAdminUser, clearSuperAdminAuth } from "./authHelper";
 import "./superAdmin.css";
@@ -51,6 +52,7 @@ export const SuperAdminLayout: React.FC = () => {
 
   const navItems = [
     { to: "/super-admin", icon: LayoutDashboard, label: "Dashboard", end: true },
+    { to: "/super-admin/profit-trips", icon: TrendingUp, label: "Profit & Trips" },
     { to: "/super-admin/users", icon: Users, label: "User Management" },
     { to: "/super-admin/teams", icon: Briefcase, label: "Staff & Teams" },
     { to: "/super-admin/emails", icon: Mail, label: "Email & Accounts" },

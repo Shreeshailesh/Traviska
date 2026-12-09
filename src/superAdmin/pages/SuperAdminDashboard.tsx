@@ -12,7 +12,7 @@ import {
   ArrowRight,
   Clock,
   CheckCircle,
-  IndianRupee,
+  TrendingUp,
   Activity,
   LogIn,
   Shield,
@@ -29,22 +29,6 @@ interface DashboardData {
     emailAccounts: number;
     activeToday: number;
     pendingInvites: number;
-    collectedRevenue?: number;
-    collectedRevenueFormatted?: string;
-  };
-  revenueAnalytics?: {
-    granularity: "date" | "week" | "month";
-    startDate?: string;
-    endDate?: string;
-    totalRevenue: number;
-    totalRevenueFormatted: string;
-    bookingsCount: number;
-    series: Array<{
-      key: string;
-      label: string;
-      revenue: number;
-      bookings: number;
-    }>;
   };
   teamOverview: Array<{
     id: string;
@@ -68,10 +52,6 @@ export const SuperAdminDashboard: React.FC = () => {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [revenueGranularity, setRevenueGranularity] = useState<"date" | "week" | "month">("month");
-  const [startDate, setStartDate] = useState<string>("");
-  const [endDate, setEndDate] = useState<string>("");
-  const [hoveredBarKey, setHoveredBarKey] = useState<string | null>(null);
   const navigate = useNavigate();
 
   const fetchMetrics = useCallback(async () => {
@@ -81,11 +61,6 @@ export const SuperAdminDashboard: React.FC = () => {
       const token = getSuperAdminToken();
       const res = await axios.get(`${API_BASE_URL}/api/super-admin/dashboard`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
-        params: {
-          revenueGranularity,
-          startDate: startDate || undefined,
-          endDate: endDate || undefined,
-        },
       });
       if (res.data?.success) {
         setData(res.data);
@@ -103,7 +78,7 @@ export const SuperAdminDashboard: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [navigate, revenueGranularity, startDate, endDate]);
+  }, [navigate]);
 
   useEffect(() => {
     fetchMetrics();
@@ -115,8 +90,6 @@ export const SuperAdminDashboard: React.FC = () => {
     emailAccounts: 0,
     activeToday: 0,
     pendingInvites: 0,
-    collectedRevenue: 0,
-    collectedRevenueFormatted: "₹0",
   };
 
   const activities = Array.isArray(data?.recentActivity)
@@ -141,15 +114,6 @@ export const SuperAdminDashboard: React.FC = () => {
     }
     return <CheckCircle size={15} />;
   };
-
-  const hasDateFilter = Boolean(startDate || endDate);
-  const collectedRevenueDisplay = hasDateFilter && data?.revenueAnalytics
-    ? data.revenueAnalytics.totalRevenueFormatted
-    : metrics.collectedRevenueFormatted ||
-      `₹${(metrics.collectedRevenue ?? 0).toLocaleString("en-IN")}`;
-
-  const revenueSeries = data?.revenueAnalytics?.series || [];
-  const maxSeriesRevenue = Math.max(1, ...revenueSeries.map((s) => s.revenue));
 
   return (
     <div className="sa-dashboard-root">
@@ -252,33 +216,9 @@ export const SuperAdminDashboard: React.FC = () => {
             <div className="sa-kpi-subtext">Signed in today</div>
           </div>
         </div>
-
-        {/* Card 5: Collected Revenue */}
-        <div className="sa-card sa-kpi-card sa-kpi-premium sa-kpi-revenue">
-          <div className="sa-kpi-icon-box" style={{ background: "#dcfce7", color: "#047857" }}>
-            <IndianRupee size={20} />
-          </div>
-          <div className="sa-kpi-info">
-            <div className="sa-kpi-label">Collected Revenue</div>
-            <div className="sa-kpi-value-row">
-              {loading ? (
-                <span className="sa-skeleton sa-skeleton-num" />
-              ) : (
-                <span className="sa-kpi-number sa-kpi-revenue-num">
-                  {collectedRevenueDisplay}
-                </span>
-              )}
-            </div>
-            <div style={{ marginTop: "6px" }}>
-              <span className="sa-kpi-pill" style={{ background: "#dcfce7", color: "#166534", fontSize: "11px" }}>
-                {hasDateFilter ? "Filtered Range" : "All Bookings"}
-              </span>
-            </div>
-          </div>
-        </div>
       </div>
 
-      {/* Middle Row: Quick Actions + Collected Revenue & Operations Summary */}
+      {/* Middle Row: Quick Actions + Profit & Trips Portal */}
       <div className="sa-mid-row sa-dashboard-mid-grid">
         {/* Quick Actions Card */}
         <div className="sa-card sa-panel-card">
@@ -328,197 +268,41 @@ export const SuperAdminDashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* Interactive Revenue Analytics Card (Date / Week / Month + Date Range) */}
-        <div className="sa-card sa-panel-card sa-revenue-summary-card">
-          <div className="sa-panel-header" style={{ flexWrap: "wrap", gap: "10px" }}>
+        {/* Profit & Trips Portal Summary Card */}
+        <div className="sa-card sa-panel-card">
+          <div className="sa-panel-header">
             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              <IndianRupee size={18} style={{ color: "#15803d" }} />
-              <h3 className="sa-panel-title">Revenue Analytics</h3>
+              <TrendingUp size={18} style={{ color: "#15803d" }} />
+              <h3 className="sa-panel-title">Profit, Trips & Captains</h3>
             </div>
-            <div style={{ display: "inline-flex", background: "#f1f5f9", padding: "3px", borderRadius: "9px", gap: "4px" }}>
-              {(
-                [
-                  { id: "date", label: "Date" },
-                  { id: "week", label: "Week" },
-                  { id: "month", label: "Month" },
-                ] as const
-              ).map((g) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  onClick={() => setRevenueGranularity(g.id)}
-                  style={{
-                    padding: "5px 11px",
-                    borderRadius: "7px",
-                    border: "none",
-                    background: revenueGranularity === g.id ? "#0e3820" : "transparent",
-                    color: revenueGranularity === g.id ? "#ffffff" : "#475569",
-                    fontSize: "12px",
-                    fontWeight: 700,
-                    cursor: "pointer",
-                  }}
-                >
-                  {g.label}
-                </button>
-              ))}
-            </div>
+            <Link to="/super-admin/profit-trips" className="sa-panel-link">
+              Open Section <ArrowRight size={14} />
+            </Link>
           </div>
-
-          <div className="sa-revenue-summary-body" style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-            {/* Date Range Filter + Filtered Total */}
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px", padding: "10px 12px", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                <input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  aria-label="Start date"
-                  style={{ padding: "5px 8px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "12px", background: "#fff" }}
-                />
-                <span style={{ fontSize: "12px", color: "#64748b" }}>to</span>
-                <input
-                  type="date"
-                  value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  aria-label="End date"
-                  style={{ padding: "5px 8px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "12px", background: "#fff" }}
-                />
-                {hasDateFilter && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStartDate("");
-                      setEndDate("");
-                    }}
-                    style={{ padding: "5px 9px", borderRadius: "6px", border: "1px solid #cbd5e1", background: "#fff", fontSize: "11.5px", fontWeight: 600, color: "#475569", cursor: "pointer" }}
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
-              <div style={{ textAlign: "right" }}>
-                <div style={{ fontSize: "15px", fontWeight: 800, color: "#0e3820" }}>
-                  {loading ? "—" : data?.revenueAnalytics?.totalRevenueFormatted || collectedRevenueDisplay}
-                </div>
-                <div style={{ fontSize: "11px", color: "#64748b" }}>
-                  {data?.revenueAnalytics?.bookingsCount ?? 0} verified paid booking(s)
-                </div>
-              </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: "12px", color: "#475569", fontSize: "13px" }}>
+            <p style={{ margin: 0, lineHeight: 1.55 }}>
+              Revenue, net profit after expenses, trip counts (created, completed, cancelled), and trip captain payouts have moved to a dedicated analytics section.
+            </p>
+            <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                onClick={() => navigate("/super-admin/profit-trips")}
+                className="sa-quick-btn sa-quick-btn-primary"
+                style={{ padding: "10px 16px" }}
+              >
+                <TrendingUp size={16} />
+                <span>View Profit & Trips</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate("/admin")}
+                className="sa-quick-btn"
+                style={{ padding: "10px 16px" }}
+              >
+                <Shield size={16} style={{ color: "#0b2e1e" }} />
+                <span>Operations Admin</span>
+              </button>
             </div>
-
-            {/* Interactive Bar Graph */}
-            {loading ? (
-              <div style={{ height: "160px", display: "flex", alignItems: "center", justifyContent: "center", color: "#64748b", fontSize: "13px" }}>
-                Loading revenue graph...
-              </div>
-            ) : revenueSeries.length === 0 ? (
-              <div style={{ height: "160px", display: "flex", alignItems: "center", justifyContent: "center", color: "#94a3b8", fontSize: "13px", background: "#f8fafc", borderRadius: "10px", border: "1px dashed #cbd5e1" }}>
-                No paid bookings in selected date range
-              </div>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "10.5px", color: "#94a3b8", fontWeight: 600 }}>
-                  <span>Peak: ₹{maxSeriesRevenue.toLocaleString("en-IN")}</span>
-                  <span>
-                    {revenueGranularity === "date" ? "Daily" : revenueGranularity === "week" ? "Weekly" : "Monthly"} Trend
-                  </span>
-                </div>
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "flex-end",
-                    gap: revenueSeries.length > 10 ? "6px" : "10px",
-                    height: "145px",
-                    padding: "12px 8px 4px",
-                    borderBottom: "1px solid #e2e8f0",
-                    borderLeft: "1px solid #e2e8f0",
-                    background: "linear-gradient(to top, rgba(22, 101, 52, 0.03), transparent)",
-                    overflowX: "auto",
-                  }}
-                >
-                  {revenueSeries.map((pt) => {
-                    const pct = pt.revenue > 0 ? Math.max(8, Math.round((pt.revenue / maxSeriesRevenue) * 100)) : 3;
-                    const isHovered = hoveredBarKey === pt.key;
-                    return (
-                      <div
-                        key={pt.key}
-                        onMouseEnter={() => setHoveredBarKey(pt.key)}
-                        onMouseLeave={() => setHoveredBarKey(null)}
-                        style={{
-                          flex: "1 1 0",
-                          minWidth: revenueSeries.length > 10 ? "26px" : "38px",
-                          height: "100%",
-                          display: "flex",
-                          flexDirection: "column",
-                          justifyContent: "flex-end",
-                          alignItems: "center",
-                          position: "relative",
-                          cursor: "pointer",
-                        }}
-                      >
-                        {isHovered && (
-                          <div
-                            style={{
-                              position: "absolute",
-                              top: "-6px",
-                              left: "50%",
-                              transform: "translateX(-50%)",
-                              background: "#0b1f12",
-                              color: "#ffffff",
-                              padding: "4px 8px",
-                              borderRadius: "6px",
-                              fontSize: "10.5px",
-                              fontWeight: 600,
-                              whiteSpace: "nowrap",
-                              zIndex: 10,
-                              boxShadow: "0 4px 10px rgba(0,0,0,0.18)",
-                              pointerEvents: "none",
-                            }}
-                          >
-                            {pt.label}: ₹{pt.revenue.toLocaleString("en-IN")} ({pt.bookings})
-                          </div>
-                        )}
-                        <div
-                          style={{
-                            width: "100%",
-                            maxWidth: "34px",
-                            height: `${pct}%`,
-                            borderRadius: "6px 6px 2px 2px",
-                            background:
-                              pt.revenue > 0
-                                ? isHovered
-                                  ? "#0e3820"
-                                  : "#15803d"
-                                : "#e2e8f0",
-                            transition: "height 0.25s ease, background 0.15s ease",
-                          }}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-                <div style={{ display: "flex", gap: revenueSeries.length > 10 ? "6px" : "10px", padding: "0 8px", overflowX: "auto" }}>
-                  {revenueSeries.map((pt) => (
-                    <div
-                      key={`${pt.key}-lbl`}
-                      style={{
-                        flex: "1 1 0",
-                        minWidth: revenueSeries.length > 10 ? "26px" : "38px",
-                        textAlign: "center",
-                        fontSize: "10px",
-                        fontWeight: 600,
-                        color: "#64748b",
-                        whiteSpace: "nowrap",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                      }}
-                    >
-                      {pt.label}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
         </div>
       </div>

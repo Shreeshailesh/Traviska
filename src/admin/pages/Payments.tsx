@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import {
   Check,
@@ -82,6 +82,63 @@ export default function PaymentsPage() {
   const [busyId, setBusyId] = useState("");
   const [partialBookings, setPartialBookings] = useState<any[]>([]);
   const [paymentIssues, setPaymentIssues] = useState<any[]>([]);
+  const [activeSection, setActiveSection] = useState<"payments" | "issues">("payments");
+  const [issueFilter, setIssueFilter] = useState<
+    "NeedsReview" | "Captured" | "Completed" | "Cancelled" | "Timeout" | "Failed" | "Refunded"
+  >("NeedsReview");
+  const [sessionSeenIds, setSessionSeenIds] = useState<string[]>([]);
+
+  const unreadNeedsActionCount = useMemo(
+    () => paymentIssues.filter((i: any) => i.status === "NeedsReview").length,
+    [paymentIssues]
+  );
+
+  // When user enters Checkout Issues -> Needs Action:
+  // 1. Keep all Needs Action items visible during this visit (`sessionSeenIds`)
+  // 2. Automatically mark them seen in DB and move them to their respective sections,
+  //    clearing the red Needs Action badge immediately.
+  useEffect(() => {
+    if (activeSection !== "issues" || issueFilter !== "NeedsReview") {
+      setSessionSeenIds([]);
+      return;
+    }
+
+    const unseenItems = paymentIssues.filter((i: any) => i.status === "NeedsReview");
+    if (unseenItems.length === 0) return;
+
+    const ids = unseenItems.map((i: any) => String(i._id));
+    setSessionSeenIds((prev) => Array.from(new Set([...prev, ...ids])));
+
+    const token = localStorage.getItem("token");
+    axios
+      .post(
+        `${API_BASE_URL}/api/admin/payment-issues/mark-failed-viewed`,
+        {},
+        { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+      )
+      .then(() => {
+        setPaymentIssues((prev) =>
+          prev.map((i: any) => {
+            if (!ids.includes(String(i._id))) return i;
+            const txt = String(i?.reason || "").toLowerCase();
+            const rzp = String(i?.details?.razorpayStatus || "").toLowerCase();
+            const cat =
+              i.category ||
+              (rzp === "refunded"
+                ? "Refunded"
+                : rzp === "captured" || rzp === "created" || rzp === "authorized" || /captured/.test(txt)
+                  ? "Captured"
+                  : /time|timeout|expired|in time/.test(txt)
+                    ? "Timeout"
+                    : /cancel/.test(txt)
+                      ? "Cancelled"
+                      : "Failed");
+            return { ...i, category: cat, status: cat, isSeen: true };
+          })
+        );
+      })
+      .catch(() => {});
+  }, [activeSection, issueFilter, paymentIssues]);
   const [collectModalBooking, setCollectModalBooking] = useState<any | null>(null);
   const [collectMode, setCollectMode] = useState<"Cash" | "UPI">("Cash");
   const [collectNote, setCollectNote] = useState("");
@@ -142,33 +199,6 @@ export default function PaymentsPage() {
     const timer = setInterval(fetchRequests, 15000);
     return () => clearInterval(timer);
   }, [fetchRequests]);
-
-  const handleResolveIssue = async (issue: any, opts: { status?: string; issueRefund?: boolean }) => {
-    if (opts.issueRefund && !window.confirm(`Issue full Razorpay refund for ${issue.paymentId}?`)) {
-      return;
-    }
-    setBusyId(issue._id);
-    try {
-      const token = localStorage.getItem("token") || localStorage.getItem("adminToken");
-      const res = await axios.patch(
-        `${API_BASE_URL}/api/admin/payment-issues/${issue._id}/status`,
-        opts,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-      if (res.data?.success) {
-        alert(
-          opts.issueRefund
-            ? `Razorpay refund initiated (${res.data.refund?.id || "success"})`
-            : "Payment issue updated."
-        );
-        fetchRequests();
-      }
-    } catch (err: any) {
-      alert(err.response?.data?.message || "Failed to update payment issue");
-    } finally {
-      setBusyId("");
-    }
-  };
 
   const handleSendPartialLink = async (booking: any) => {
     const due =
@@ -265,8 +295,55 @@ export default function PaymentsPage() {
         </button>
       </div>
 
+      {/* Section Switcher: Payments & Links vs Separate Checkout Issues */}
+      <div style={{ display: "inline-flex", background: "#f1f5f9", padding: "4px", borderRadius: "10px", gap: "4px", marginBottom: "16px", flexWrap: "wrap" }}>
+        <button
+          type="button"
+          onClick={() => {
+            setSessionSeenIds([]);
+            setActiveSection("payments");
+          }}
+          style={{
+            padding: "7px 14px",
+            borderRadius: "8px",
+            border: "none",
+            background: activeSection === "payments" ? "#0e3820" : "transparent",
+            color: activeSection === "payments" ? "#ffffff" : "#475569",
+            fontSize: "13px",
+            fontWeight: 700,
+            cursor: "pointer",
+          }}
+        >
+          Payments &amp; Links ({requests.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveSection("issues")}
+          style={{
+            padding: "7px 14px",
+            borderRadius: "8px",
+            border: "none",
+            background: activeSection === "issues" ? "#0e3820" : "transparent",
+            color: activeSection === "issues" ? "#ffffff" : "#475569",
+            fontSize: "13px",
+            fontWeight: 700,
+            cursor: "pointer",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "6px",
+          }}
+        >
+          <span>Checkout Issues</span>
+          {unreadNeedsActionCount > 0 && (
+            <span style={{ background: "#dc2626", color: "#fff", borderRadius: "999px", padding: "1px 7px", fontSize: "11px" }}>
+              {unreadNeedsActionCount} Needs Action
+            </span>
+          )}
+        </button>
+      </div>
+
       {/* Partially Paid Customers (Balance Due) */}
-      {partialBookings.length > 0 && (
+      {activeSection === "payments" && partialBookings.length > 0 && (
         <div
           style={{
             background: "#ffffff",
@@ -348,104 +425,251 @@ export default function PaymentsPage() {
         </div>
       )}
 
-      {/* Checkout Payment Issues & Failed / Unreconciled Razorpay Payments */}
-      {paymentIssues.length > 0 && (
-        <div
-          style={{
-            background: "#fff",
-            border: "1px solid #fecaca",
-            borderRadius: "12px",
-            padding: "14px 16px",
-            marginBottom: "16px",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "10px", gap: "10px", flexWrap: "wrap" }}>
-            <div>
-              <h3 style={{ margin: 0, fontSize: "15px", color: "#991b1b" }}>
-                Checkout Payment Issues &amp; Unreconciled Razorpay Payments ({paymentIssues.filter((i: any) => i.status === "NeedsReview").length} Needs Review)
-              </h3>
-              <p style={{ margin: "2px 0 0", fontSize: "12.5px", color: "#64748b" }}>
-                Payments where Razorpay debited/received money or failed during checkout before a confirmed booking could be saved.
-              </p>
-            </div>
-          </div>
+      {/* Separate Section: Checkout Payment Issues & Failed / Unreconciled Razorpay Payments */}
+      {activeSection === "issues" && (() => {
+        const getCategory = (i: any): "Captured" | "Completed" | "Cancelled" | "Timeout" | "Failed" | "Refunded" => {
+          if (i.category) return i.category;
+          const rzp = String(i?.details?.razorpayStatus || "").toLowerCase();
+          const txt = String(i?.reason || "").toLowerCase();
+          if (i.status === "Refunded" || rzp === "refunded") return "Refunded";
+          if (i.status === "Completed" || i.status === "Resolved") return "Completed";
+          if (rzp === "captured" || rzp === "created" || rzp === "authorized" || /captured/.test(txt)) return "Captured";
+          if (i.status === "Timeout" || rzp === "timeout" || /time|timeout|expired|in time/.test(txt)) return "Timeout";
+          if (i.status === "Cancelled" || /cancel/.test(txt)) return "Cancelled";
+          return "Failed";
+        };
 
-          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-            {paymentIssues.map((issue: any) => {
-              const amountRupees = issue.details?.amount ? Number(issue.details.amount) / 100 : null;
-              return (
-                <div
-                  key={issue._id}
-                  style={{
-                    background: issue.status === "NeedsReview" ? "#fef2f2" : "#f8fafc",
-                    border: `1px solid ${issue.status === "NeedsReview" ? "#fecaca" : "#e2e8f0"}`,
-                    borderRadius: "10px",
-                    padding: "10px 12px",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    flexWrap: "wrap",
-                    gap: "10px",
-                  }}
-                >
-                  <div style={{ fontSize: "12.5px", color: "#0f172a" }}>
-                    <div style={{ fontWeight: 700, display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                      <span>{issue.paymentId}</span>
-                      <span style={{ color: "#64748b", fontWeight: 500 }}>Order: {issue.orderId}</span>
-                      {amountRupees !== null && (
-                        <span style={{ color: "#991b1b" }}>₹{amountRupees.toLocaleString("en-IN")}</span>
-                      )}
-                      <span
-                        style={{
-                          fontSize: "11px",
-                          padding: "2px 8px",
-                          borderRadius: "999px",
-                          background: issue.status === "NeedsReview" ? "#fee2e2" : "#dcfce7",
-                          color: issue.status === "NeedsReview" ? "#991b1b" : "#166534",
-                          fontWeight: 700,
-                        }}
-                      >
-                        {issue.status}
-                      </span>
-                    </div>
-                    <div style={{ color: "#991b1b", marginTop: "3px", fontWeight: 600 }}>{issue.reason}</div>
-                    <div style={{ color: "#475569", marginTop: "2px", fontSize: "12px" }}>
-                      {issue.details?.email ? `Email: ${issue.details.email} • ` : ""}
-                      {issue.details?.contact ? `Phone: ${issue.details.contact} • ` : ""}
-                      {issue.details?.method ? `Method: ${issue.details.method} • ` : ""}
-                      {issue.createdAt ? new Date(issue.createdAt).toLocaleString("en-IN") : ""}
-                    </div>
-                  </div>
-                  {issue.status === "NeedsReview" && (
-                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                      {String(issue.paymentId || "").startsWith("pay_") && (
-                        <button
-                          type="button"
-                          className="admin-btn admin-btn-secondary"
-                          disabled={busyId === issue._id}
-                          onClick={() => handleResolveIssue(issue, { issueRefund: true })}
-                        >
-                          <RefreshCw size={13} />
-                          <span>Refund via Razorpay</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="admin-btn admin-btn-primary"
-                        disabled={busyId === issue._id}
-                        onClick={() => handleResolveIssue(issue, { status: "Resolved" })}
-                      >
-                        <Check size={13} />
-                        <span>Mark Resolved</span>
-                      </button>
-                    </div>
-                  )}
+        const needsReviewIssues = paymentIssues.filter(
+          (i: any) => i.status === "NeedsReview" || sessionSeenIds.includes(String(i._id))
+        );
+        const capturedIssues = paymentIssues.filter((i: any) => getCategory(i) === "Captured");
+        const completedIssues = paymentIssues.filter((i: any) => getCategory(i) === "Completed");
+        const cancelledIssues = paymentIssues.filter((i: any) => getCategory(i) === "Cancelled");
+        const timeoutIssues = paymentIssues.filter((i: any) => getCategory(i) === "Timeout");
+        const failedIssues = paymentIssues.filter((i: any) => getCategory(i) === "Failed");
+        const refundedIssues = paymentIssues.filter((i: any) => getCategory(i) === "Refunded");
+
+        const visibleIssues =
+          issueFilter === "NeedsReview"
+            ? needsReviewIssues
+            : issueFilter === "Captured"
+              ? capturedIssues
+              : issueFilter === "Completed"
+                ? completedIssues
+                : issueFilter === "Cancelled"
+                  ? cancelledIssues
+                  : issueFilter === "Timeout"
+                    ? timeoutIssues
+                    : issueFilter === "Failed"
+                      ? failedIssues
+                      : refundedIssues;
+
+        return (
+          <div
+            style={{
+              background: "#fff",
+              border: `1px solid ${unreadNeedsActionCount > 0 ? "#fecaca" : "#e2e8f0"}`,
+              borderRadius: "12px",
+              padding: "16px",
+              marginBottom: "16px",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px", gap: "10px", flexWrap: "wrap" }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: "15px", color: unreadNeedsActionCount > 0 ? "#991b1b" : "#0f172a" }}>
+                  Checkout Payment Issues ({unreadNeedsActionCount} Needs Action)
+                </h3>
+                <p style={{ margin: "2px 0 0", fontSize: "12.5px", color: "#64748b" }}>
+                  Auto-synced with Razorpay: Needs Action, Captured, Completed, Cancelled, Timeout, Failed, and Refunded.
+                </p>
+              </div>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <div style={{ display: "inline-flex", background: "#f1f5f9", padding: "3px", borderRadius: "9px", gap: "4px", flexWrap: "wrap" }}>
+                  {(
+                    [
+                      { id: "NeedsReview", label: `Needs Action (${unreadNeedsActionCount})` },
+                      { id: "Captured", label: `Captured (${capturedIssues.length})` },
+                      { id: "Completed", label: `Completed (${completedIssues.length})` },
+                      { id: "Cancelled", label: `Cancelled (${cancelledIssues.length})` },
+                      { id: "Timeout", label: `Timeout (${timeoutIssues.length})` },
+                      { id: "Failed", label: `Failed (${failedIssues.length})` },
+                      { id: "Refunded", label: `Refunded (${refundedIssues.length})` },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => {
+                        if (tab.id !== "NeedsReview") setSessionSeenIds([]);
+                        setIssueFilter(tab.id);
+                      }}
+                      style={{
+                        padding: "5px 10px",
+                        borderRadius: "7px",
+                        border: "none",
+                        background: issueFilter === tab.id ? "#0e3820" : "transparent",
+                        color: issueFilter === tab.id ? "#ffffff" : "#475569",
+                        fontSize: "12px",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
                 </div>
-              );
-            })}
+              </div>
+            </div>
+
+            {visibleIssues.length === 0 ? (
+              <div
+                style={{
+                  padding: "24px",
+                  textAlign: "center",
+                  color: issueFilter === "NeedsReview" ? "#166534" : "#64748b",
+                  fontSize: "13px",
+                  fontWeight: 600,
+                  background: issueFilter === "NeedsReview" ? "#f0fdf4" : "#f8fafc",
+                  border: `1px solid ${issueFilter === "NeedsReview" ? "#bbf7d0" : "#e2e8f0"}`,
+                  borderRadius: "10px",
+                }}
+              >
+                {issueFilter === "NeedsReview"
+                  ? "All caught up — 0 checkout issues need action."
+                  : "No records in this category."}
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                {visibleIssues.map((issue: any) => {
+                  const amountRupees = issue.details?.amount ? Number(issue.details.amount) / 100 : null;
+                  const isNeedsReview = issue.status === "NeedsReview";
+                  const cat = getCategory(issue);
+                  const refunded = cat === "Refunded";
+                  const rzpStatus = String(issue.details?.razorpayStatus || "").toLowerCase();
+                  const hasValidPayId = String(issue.paymentId || "").startsWith("pay_");
+
+                  const pillStyle = refunded
+                    ? { background: "#ede9fe", color: "#5b21b6" }
+                    : cat === "Completed"
+                      ? { background: "#dcfce7", color: "#166534" }
+                      : isNeedsReview
+                        ? { background: "#fee2e2", color: "#991b1b" }
+                        : cat === "Timeout"
+                          ? { background: "#fef3c7", color: "#92400e" }
+                          : { background: "#e2e8f0", color: "#475569" };
+
+                  return (
+                    <div
+                      key={issue._id}
+                      style={{
+                        background: isNeedsReview ? "#fef2f2" : "#f8fafc",
+                        border: `1px solid ${isNeedsReview ? "#fecaca" : "#e2e8f0"}`,
+                        borderRadius: "10px",
+                        padding: "10px 12px",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        flexWrap: "wrap",
+                        gap: "10px",
+                      }}
+                    >
+                      <div style={{ fontSize: "12.5px", color: "#0f172a" }}>
+                        <div style={{ fontWeight: 700, display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                          <span>{issue.paymentId}</span>
+                          <span style={{ color: "#64748b", fontWeight: 500 }}>Order: {issue.orderId}</span>
+                          {amountRupees !== null && (
+                            <span style={{ color: isNeedsReview ? "#991b1b" : "#0f172a" }}>
+                              ₹{amountRupees.toLocaleString("en-IN")}
+                            </span>
+                          )}
+                          {rzpStatus && (
+                            <span
+                              style={{
+                                fontSize: "11px",
+                                padding: "2px 8px",
+                                borderRadius: "999px",
+                                background: rzpStatus === "captured" ? "#fef3c7" : rzpStatus === "refunded" ? "#ede9fe" : "#e2e8f0",
+                                color: rzpStatus === "captured" ? "#92400e" : rzpStatus === "refunded" ? "#5b21b6" : "#475569",
+                                fontWeight: 700,
+                                textTransform: "capitalize",
+                              }}
+                            >
+                              Razorpay: {rzpStatus}
+                            </span>
+                          )}
+                          {issue.details?.bookingCode && (
+                            <span
+                              style={{
+                                fontSize: "11px",
+                                padding: "2px 8px",
+                                borderRadius: "999px",
+                                background: "#ecfdf5",
+                                color: "#047857",
+                                fontWeight: 700,
+                              }}
+                            >
+                              Booking: {issue.details.bookingCode}
+                            </span>
+                          )}
+                          <span
+                            style={{
+                              fontSize: "11px",
+                              padding: "2px 8px",
+                              borderRadius: "999px",
+                              ...pillStyle,
+                              fontWeight: 700,
+                            }}
+                          >
+                            {issue.status}
+                          </span>
+                        </div>
+                        <div style={{ color: isNeedsReview ? "#991b1b" : "#334155", marginTop: "3px", fontWeight: 600 }}>
+                          {issue.reason}
+                        </div>
+                        <div style={{ color: "#475569", marginTop: "2px", fontSize: "12px" }}>
+                          {issue.details?.email ? `Email: ${issue.details.email} • ` : ""}
+                          {issue.details?.contact ? `Phone: ${issue.details.contact} • ` : ""}
+                          {issue.details?.method ? `Method: ${issue.details.method} • ` : ""}
+                          {issue.createdAt ? new Date(issue.createdAt).toLocaleString("en-IN") : ""}
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                        {hasValidPayId && (
+                          <button
+                            type="button"
+                            className="admin-btn admin-btn-secondary"
+                            style={{ fontSize: "12px", padding: "6px 10px" }}
+                            disabled={busyId === issue._id}
+                            onClick={async () => {
+                              setBusyId(issue._id);
+                              try {
+                                const token = localStorage.getItem("token");
+                                await axios.post(
+                                  `${API_BASE_URL}/api/admin/payment-issues/${issue._id}/sync`,
+                                  {},
+                                  { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+                                );
+                                await fetchRequests();
+                              } catch (err: any) {
+                                alert(err?.response?.data?.message || "Failed to sync from Razorpay");
+                              } finally {
+                                setBusyId("");
+                              }
+                            }}
+                          >
+                            <RefreshCw size={13} />
+                            <span>Sync Razorpay</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Collect Balance Modal */}
       <Modal
@@ -499,8 +723,10 @@ export default function PaymentsPage() {
         )}
       </Modal>
 
-      {/* Filters */}
-      <div className="pay-filters-row">
+      {/* Filters & Payment Requests (only on Payments & Links tab) */}
+      {activeSection === "payments" && (
+        <>
+          <div className="pay-filters-row">
         <div className="pay-search-wrap">
           <Search size={15} className="pay-search-icon" />
           <input
@@ -852,6 +1078,8 @@ export default function PaymentsPage() {
           </div>
         )}
       </Modal>
+        </>
+      )}
     </div>
   );
 }

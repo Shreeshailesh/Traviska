@@ -91,6 +91,7 @@ const OdooSyncCenter = lazy(() => import("./sales/OdooSyncCenter"));
 
 const ProtectedSuperAdmin = named(() => import("./superAdmin/ProtectedSuperAdmin"), "ProtectedSuperAdmin");
 const SuperAdminDashboard = named(() => import("./superAdmin/pages/SuperAdminDashboard"), "SuperAdminDashboard");
+const SuperAdminProfitTrips = named(() => import("./superAdmin/pages/SuperAdminProfitTrips"), "SuperAdminProfitTrips");
 const SuperAdminUsers = named(() => import("./superAdmin/pages/SuperAdminUsers"), "SuperAdminUsers");
 const SuperAdminTeams = named(() => import("./superAdmin/pages/SuperAdminTeams"), "SuperAdminTeams");
 const SuperAdminEmails = named(() => import("./superAdmin/pages/SuperAdminEmails"), "SuperAdminEmails");
@@ -282,6 +283,7 @@ function AppContent() {
   <Route path="/super-admin" element={<ProtectedSuperAdmin />}>
     <Route index element={<SuperAdminDashboard />} />
     <Route path="dashboard" element={<SuperAdminDashboard />} />
+    <Route path="profit-trips" element={<SuperAdminProfitTrips />} />
     <Route path="users" element={<SuperAdminUsers />} />
     <Route path="emails" element={<SuperAdminEmails />} />
     <Route path="teams" element={<SuperAdminTeams />} />

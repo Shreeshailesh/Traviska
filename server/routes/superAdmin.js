@@ -7,6 +7,12 @@ const Team = require("../models/Team");
 const AuditLog = require("../models/AuditLog");
 const Booking = require("../models/Booking");
 const Enquiry = require("../models/Enquiry");
+const Trip = require("../models/Trip");
+const TripSlot = require("../models/TripSlot");
+const TripExpense = require("../models/TripExpense");
+const Captain = require("../models/Captain");
+const CaptainAssignment = require("../models/CaptainAssignment");
+const CaptainPayout = require("../models/CaptainPayout");
 const { sendStaffInvitationEmail } = require("../services/mailer");
 
 module.exports = function superAdminRoutes({ authMiddleware, superAdminMiddleware }) {
@@ -384,6 +390,540 @@ module.exports = function superAdminRoutes({ authMiddleware, superAdminMiddlewar
     } catch (err) {
       console.error("Super Admin dashboard error:", err);
       res.status(500).json({ success: false, message: "Failed to load dashboard metrics" });
+    }
+  });
+
+  // 1b. GET /api/super-admin/profit-analytics
+  router.get("/profit-analytics", authMiddleware, superAdminMiddleware, async (req, res) => {
+    try {
+      const granularity = ["date", "week", "month"].includes(String(req.query.granularity || "").toLowerCase())
+        ? String(req.query.granularity).toLowerCase()
+        : "date";
+      const tripType = ["all", "catalog", "private"].includes(String(req.query.tripType || "").toLowerCase())
+        ? String(req.query.tripType).toLowerCase()
+        : "all";
+      const startDateParam = req.query.startDate ? String(req.query.startDate).trim() : "";
+      const endDateParam = req.query.endDate ? String(req.query.endDate).trim() : "";
+      const startBoundary = startDateParam ? new Date(`${startDateParam}T00:00:00+05:30`) : null;
+      const endBoundary = endDateParam ? new Date(`${endDateParam}T23:59:59.999+05:30`) : null;
+      const hasStart = Boolean(startBoundary && !Number.isNaN(startBoundary.getTime()));
+      const hasEnd = Boolean(endBoundary && !Number.isNaN(endBoundary.getTime()));
+
+      const inDateRange = (dateValue) => {
+        if (!hasStart && !hasEnd) return true;
+        if (!dateValue) return false;
+        const d = new Date(dateValue);
+        if (Number.isNaN(d.getTime())) return false;
+        if (hasStart && d < startBoundary) return false;
+        if (hasEnd && d > endBoundary) return false;
+        return true;
+      };
+
+      const istTodayStr = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      const todayStartIST = new Date(`${istTodayStr}T00:00:00+05:30`);
+
+      const [trips, slots, bookings, expenses, captains, assignments, payouts] = await Promise.all([
+        Trip.find({}).select("title location duration price isPrivate tripCategory createdAt").lean(),
+        TripSlot.find({})
+          .populate("trip", "title location duration price isPrivate tripCategory")
+          .populate("assignedCaptain", "name phone role")
+          .populate("assignedCaptains.captain", "name phone role")
+          .sort({ date: -1 })
+          .lean(),
+        Booking.find({ isSimulated: { $ne: true } })
+          .select("slotId trip date travellers total paidAmount amountPaid paymentStatus status refundStatus refundAmount isPrivateTrip createdAt")
+          .lean(),
+        TripExpense.find({ status: { $ne: "Rejected" } })
+          .select("slotId tripId captainId title category amount status createdAt")
+          .lean(),
+        Captain.find({}).select("name phone email role status rating").lean(),
+        CaptainAssignment.find({ status: { $ne: "Cancelled" } })
+          .select("slotId tripId captainId captainFee advancePaid status role")
+          .lean(),
+        CaptainPayout.find({})
+          .select("captainId slotId tripId assignmentId tripFee companyAdvance approvedExpenses totalPayout status createdAt")
+          .lean(),
+      ]);
+
+      const tripMap = new Map(trips.map((t) => [String(t._id), t]));
+      const slotMap = new Map(slots.map((s) => [String(s._id), s]));
+      const captainMap = new Map(captains.map((c) => [String(c._id), c]));
+
+      const matchesTripType = (isPrivate) => {
+        if (tripType === "catalog") return !isPrivate;
+        if (tripType === "private") return Boolean(isPrivate);
+        return true;
+      };
+
+      const getSlotIsPrivate = (slot) => {
+        if (!slot) return false;
+        if (slot.trip && typeof slot.trip === "object") return Boolean(slot.trip.isPrivate);
+        const t = tripMap.get(String(slot.trip || ""));
+        return Boolean(t?.isPrivate);
+      };
+
+      const getEffectiveSlotStatus = (slot) => {
+        if (!slot) return "Scheduled";
+        if (slot.status === "Cancelled") return "Cancelled";
+        if (slot.status === "Completed") return "Completed";
+        const slotDate = slot.date ? new Date(slot.date) : null;
+        if (slotDate && !Number.isNaN(slotDate.getTime()) && slotDate < todayStartIST) {
+          return "Completed";
+        }
+        if (slot.status === "In Progress") return "In Progress";
+        return "Scheduled";
+      };
+
+      // Filter trips & slots
+      const filteredTrips = trips.filter((t) => matchesTripType(Boolean(t.isPrivate)));
+      const filteredSlots = slots.filter(
+        (s) => matchesTripType(getSlotIsPrivate(s)) && inDateRange(s.date || s.createdAt)
+      );
+      const filteredSlotIds = new Set(filteredSlots.map((s) => String(s._id)));
+
+      let completedTrips = 0;
+      let cancelledTrips = 0;
+      let upcomingTrips = 0;
+      let inProgressTrips = 0;
+      let catalogDepartures = 0;
+      let privateDepartures = 0;
+
+      for (const s of filteredSlots) {
+        if (getSlotIsPrivate(s)) privateDepartures += 1;
+        else catalogDepartures += 1;
+        const st = getEffectiveSlotStatus(s);
+        if (st === "Completed") completedTrips += 1;
+        else if (st === "Cancelled") cancelledTrips += 1;
+        else if (st === "In Progress") inProgressTrips += 1;
+        else upcomingTrips += 1;
+      }
+
+      const getPaidAmt = (b) => {
+        const paid = Number(b.paidAmount);
+        if (Number.isFinite(paid) && paid > 0) return paid;
+        const amtPaid = Number(b.amountPaid);
+        if (Number.isFinite(amtPaid) && amtPaid > 0) return amtPaid;
+        return Number(b.total) || 0;
+      };
+
+      // Group bookings by slotId and compute totals
+      const slotBookingsMap = new Map();
+      let grossRevenue = 0;
+      let refundedAmount = 0;
+      let confirmedBookingsCount = 0;
+      let cancelledBookingsCount = 0;
+
+      const filteredBookings = bookings.filter((b) => {
+        const slot = b.slotId ? slotMap.get(String(b.slotId)) : null;
+        const isPriv = slot ? getSlotIsPrivate(slot) : Boolean(b.isPrivateTrip);
+        if (!matchesTripType(isPriv)) return false;
+        if (hasStart || hasEnd) {
+          return inDateRange(b.createdAt || slot?.date || b.date);
+        }
+        return true;
+      });
+
+      for (const b of filteredBookings) {
+        const sid = b.slotId ? String(b.slotId) : "unlinked";
+        if (!slotBookingsMap.has(sid)) {
+          slotBookingsMap.set(sid, {
+            bookingsCount: 0,
+            cancelledCount: 0,
+            seatsBooked: 0,
+            grossRevenue: 0,
+            refundedAmount: 0,
+          });
+        }
+        const agg = slotBookingsMap.get(sid);
+        const isPaid = b.paymentStatus === "Paid" || Number(b.paidAmount) > 0;
+        const paidAmt = isPaid ? getPaidAmt(b) : 0;
+        const refAmt =
+          b.refundStatus === "Processed" || (b.status === "Cancelled" && Number(b.refundAmount) > 0)
+            ? Number(b.refundAmount) || 0
+            : 0;
+
+        if (b.status === "Cancelled") {
+          cancelledBookingsCount += 1;
+          agg.cancelledCount += 1;
+        } else if (b.status === "Confirmed") {
+          confirmedBookingsCount += 1;
+          agg.bookingsCount += 1;
+          agg.seatsBooked += Number(b.travellers) || 0;
+        }
+
+        if (isPaid) {
+          grossRevenue += paidAmt;
+          agg.grossRevenue += paidAmt;
+        }
+        if (refAmt > 0) {
+          refundedAmount += refAmt;
+          agg.refundedAmount += refAmt;
+        }
+      }
+
+      // Group expenses by slotId (exclude Rejected already in query)
+      const slotExpensesMap = new Map();
+      let tripExpensesTotal = 0;
+      const filteredExpenses = expenses.filter((e) => {
+        const slot = e.slotId ? slotMap.get(String(e.slotId)) : null;
+        const trip = e.tripId ? tripMap.get(String(e.tripId)) : null;
+        const isPriv = slot ? getSlotIsPrivate(slot) : Boolean(trip?.isPrivate);
+        if (!matchesTripType(isPriv)) return false;
+        if (hasStart || hasEnd) {
+          return inDateRange(e.createdAt || slot?.date);
+        }
+        return true;
+      });
+
+      for (const e of filteredExpenses) {
+        const amt = Number(e.amount) || 0;
+        tripExpensesTotal += amt;
+        const sid = e.slotId ? String(e.slotId) : "unlinked";
+        slotExpensesMap.set(sid, (slotExpensesMap.get(sid) || 0) + amt);
+      }
+
+      // Build payout lookup by (slotId + captainId) so we don't double-count fee vs assignment
+      const payoutBySlotCaptain = new Map();
+      for (const p of payouts) {
+        const key = `${String(p.slotId || "")}::${String(p.captainId || "")}`;
+        payoutBySlotCaptain.set(key, p);
+      }
+
+      // Compute captain fees per slot and per captain
+      const slotCaptainFeesMap = new Map();
+      const slotCaptainsListMap = new Map();
+      const captainStatsMap = new Map();
+
+      for (const c of captains) {
+        captainStatsMap.set(String(c._id), {
+          captainId: String(c._id),
+          name: c.name || "Unknown Captain",
+          phone: c.phone || "",
+          role: c.role || "Main Captain",
+          status: c.status || "Active",
+          tripsAssigned: 0,
+          tripsCompleted: 0,
+          tripsUpcoming: 0,
+          tripsCancelled: 0,
+          totalFee: 0,
+          payoutPaid: 0,
+          payoutPending: 0,
+          expensesLogged: 0,
+        });
+      }
+
+      const seenSlotCaptain = new Set();
+      let captainFeesTotal = 0;
+
+      // Process CaptainAssignments first
+      for (const a of assignments) {
+        const sid = String(a.slotId || "");
+        const cid = String(a.captainId || "");
+        const slot = slotMap.get(sid);
+        if (slot && !matchesTripType(getSlotIsPrivate(slot))) continue;
+        if ((hasStart || hasEnd) && slot && !filteredSlotIds.has(sid)) continue;
+
+        const pairKey = `${sid}::${cid}`;
+        seenSlotCaptain.add(pairKey);
+
+        const payout = payoutBySlotCaptain.get(pairKey);
+        const fee = payout ? Number(payout.tripFee) || 0 : Number(a.captainFee) || 0;
+        captainFeesTotal += fee;
+
+        slotCaptainFeesMap.set(sid, (slotCaptainFeesMap.get(sid) || 0) + fee);
+        if (!slotCaptainsListMap.has(sid)) slotCaptainsListMap.set(sid, []);
+        const capDoc = captainMap.get(cid);
+        slotCaptainsListMap.get(sid).push({
+          id: cid,
+          name: capDoc?.name || "Captain",
+          role: a.role || capDoc?.role || "Captain",
+          fee,
+          payoutStatus: payout?.status || "Unsettled",
+        });
+
+        if (captainStatsMap.has(cid)) {
+          const cs = captainStatsMap.get(cid);
+          const effStatus = slot ? getEffectiveSlotStatus(slot) : a.status;
+          cs.tripsAssigned += 1;
+          if (effStatus === "Completed") cs.tripsCompleted += 1;
+          else if (effStatus === "Cancelled") cs.tripsCancelled += 1;
+          else cs.tripsUpcoming += 1;
+          cs.totalFee += fee;
+          if (payout) {
+            if (String(payout.status || "").toLowerCase() === "paid") {
+              cs.payoutPaid += Number(payout.totalPayout) || fee;
+            } else {
+              cs.payoutPending += Number(payout.totalPayout) || fee;
+            }
+          } else {
+            cs.payoutPending += fee;
+          }
+        }
+      }
+
+      // Include any CaptainPayouts that don't have a matching CaptainAssignment
+      for (const p of payouts) {
+        const sid = String(p.slotId || "");
+        const cid = String(p.captainId || "");
+        const pairKey = `${sid}::${cid}`;
+        if (seenSlotCaptain.has(pairKey)) continue;
+        const slot = slotMap.get(sid);
+        if (slot && !matchesTripType(getSlotIsPrivate(slot))) continue;
+        if ((hasStart || hasEnd) && slot && !filteredSlotIds.has(sid)) continue;
+
+        const fee = Number(p.tripFee) || 0;
+        captainFeesTotal += fee;
+        slotCaptainFeesMap.set(sid, (slotCaptainFeesMap.get(sid) || 0) + fee);
+        if (!slotCaptainsListMap.has(sid)) slotCaptainsListMap.set(sid, []);
+        const capDoc = captainMap.get(cid);
+        slotCaptainsListMap.get(sid).push({
+          id: cid,
+          name: capDoc?.name || "Captain",
+          role: capDoc?.role || "Captain",
+          fee,
+          payoutStatus: p.status || "Pending",
+        });
+
+        if (captainStatsMap.has(cid)) {
+          const cs = captainStatsMap.get(cid);
+          const effStatus = slot ? getEffectiveSlotStatus(slot) : "Completed";
+          cs.tripsAssigned += 1;
+          if (effStatus === "Completed") cs.tripsCompleted += 1;
+          else if (effStatus === "Cancelled") cs.tripsCancelled += 1;
+          else cs.tripsUpcoming += 1;
+          cs.totalFee += fee;
+          if (String(p.status || "").toLowerCase() === "paid") {
+            cs.payoutPaid += Number(p.totalPayout) || fee;
+          } else {
+            cs.payoutPending += Number(p.totalPayout) || fee;
+          }
+        }
+      }
+
+      // Attribute expenses logged per captain
+      for (const e of filteredExpenses) {
+        const cid = String(e.captainId || "");
+        if (captainStatsMap.has(cid)) {
+          captainStatsMap.get(cid).expensesLogged += Number(e.amount) || 0;
+        }
+      }
+
+      const netRevenue = grossRevenue - refundedAmount;
+      const totalExpensesAndFees = tripExpensesTotal + captainFeesTotal;
+      const netProfit = netRevenue - totalExpensesAndFees;
+      const profitMarginPct = netRevenue > 0 ? Math.round((netProfit / netRevenue) * 1000) / 10 : 0;
+
+      // Time-series graph: Revenue vs Expenses/Fees vs Net Profit
+      const getBucketInfo = (dateValue) => {
+        const d = new Date(dateValue);
+        if (Number.isNaN(d.getTime())) return null;
+        const istDateStr = d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+        const [yr, mo, dy] = istDateStr.split("-").map(Number);
+
+        if (granularity === "date") {
+          const label = new Date(Date.UTC(yr, mo - 1, dy)).toLocaleDateString("en-IN", {
+            day: "numeric",
+            month: "short",
+            timeZone: "UTC",
+          });
+          return { key: istDateStr, label };
+        }
+        if (granularity === "week") {
+          const utcDate = new Date(Date.UTC(yr, mo - 1, dy));
+          const dayOfWeek = utcDate.getUTCDay();
+          const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+          utcDate.setUTCDate(utcDate.getUTCDate() + diffToMonday);
+          const key = utcDate.toISOString().slice(0, 10);
+          const label = `Wk ${utcDate.toLocaleDateString("en-IN", {
+            day: "numeric",
+            month: "short",
+            timeZone: "UTC",
+          })}`;
+          return { key, label };
+        }
+        const key = `${yr}-${String(mo).padStart(2, "0")}`;
+        const label = new Date(Date.UTC(yr, mo - 1, 1)).toLocaleDateString("en-IN", {
+          month: "short",
+          year: "2-digit",
+          timeZone: "UTC",
+        });
+        return { key, label };
+      };
+
+      const bucketMap = new Map();
+      const emptyBucket = (info) => ({
+        ...info,
+        revenue: 0,
+        refunds: 0,
+        expenses: 0,
+        captainFees: 0,
+        netProfit: 0,
+        bookings: 0,
+      });
+
+      if (hasStart && hasEnd && startBoundary <= endBoundary) {
+        const diffDays = Math.min(31, Math.ceil((endBoundary.getTime() - startBoundary.getTime()) / 86400000));
+        if (granularity === "date") {
+          for (let i = 0; i <= diffDays; i += 1) {
+            const info = getBucketInfo(new Date(startBoundary.getTime() + i * 86400000));
+            if (info && !bucketMap.has(info.key)) bucketMap.set(info.key, emptyBucket(info));
+          }
+        } else if (granularity === "week") {
+          for (let i = 0; i <= diffDays; i += 7) {
+            const info = getBucketInfo(new Date(startBoundary.getTime() + i * 86400000));
+            if (info && !bucketMap.has(info.key)) bucketMap.set(info.key, emptyBucket(info));
+          }
+          const endInfo = getBucketInfo(endBoundary);
+          if (endInfo && !bucketMap.has(endInfo.key)) bucketMap.set(endInfo.key, emptyBucket(endInfo));
+        } else {
+          const cur = new Date(startBoundary);
+          for (let guard = 0; guard < 12 && cur <= endBoundary; guard += 1) {
+            const info = getBucketInfo(cur);
+            if (info && !bucketMap.has(info.key)) bucketMap.set(info.key, emptyBucket(info));
+            cur.setMonth(cur.getMonth() + 1);
+          }
+        }
+      } else if (!hasStart && !hasEnd) {
+        const [ny, nm, nd] = istTodayStr.split("-").map(Number);
+        if (granularity === "date") {
+          for (let i = 13; i >= 0; i -= 1) {
+            const info = getBucketInfo(new Date(Date.UTC(ny, nm - 1, nd - i)));
+            if (info && !bucketMap.has(info.key)) bucketMap.set(info.key, emptyBucket(info));
+          }
+        } else if (granularity === "week") {
+          for (let i = 7; i >= 0; i -= 1) {
+            const info = getBucketInfo(new Date(Date.UTC(ny, nm - 1, nd - i * 7)));
+            if (info && !bucketMap.has(info.key)) bucketMap.set(info.key, emptyBucket(info));
+          }
+        } else {
+          for (let i = 5; i >= 0; i -= 1) {
+            const info = getBucketInfo(new Date(Date.UTC(ny, nm - 1 - i, 1)));
+            if (info && !bucketMap.has(info.key)) bucketMap.set(info.key, emptyBucket(info));
+          }
+        }
+      }
+
+      for (const b of filteredBookings) {
+        const isPaid = b.paymentStatus === "Paid" || Number(b.paidAmount) > 0;
+        const paidAmt = isPaid ? getPaidAmt(b) : 0;
+        const refAmt =
+          b.refundStatus === "Processed" || (b.status === "Cancelled" && Number(b.refundAmount) > 0)
+            ? Number(b.refundAmount) || 0
+            : 0;
+        const info = getBucketInfo(b.createdAt || b.date || Date.now());
+        if (info && (isPaid || refAmt > 0)) {
+          if (!bucketMap.has(info.key)) bucketMap.set(info.key, emptyBucket(info));
+          const entry = bucketMap.get(info.key);
+          entry.revenue += paidAmt;
+          entry.refunds += refAmt;
+          if (isPaid) entry.bookings += 1;
+        }
+      }
+
+      for (const e of filteredExpenses) {
+        const slot = e.slotId ? slotMap.get(String(e.slotId)) : null;
+        const info = getBucketInfo(e.createdAt || slot?.date || Date.now());
+        if (info) {
+          if (!bucketMap.has(info.key)) bucketMap.set(info.key, emptyBucket(info));
+          bucketMap.get(info.key).expenses += Number(e.amount) || 0;
+        }
+      }
+
+      for (const [sid, fee] of slotCaptainFeesMap.entries()) {
+        const slot = slotMap.get(sid);
+        const info = getBucketInfo(slot?.date || slot?.createdAt || Date.now());
+        if (info && fee > 0) {
+          if (!bucketMap.has(info.key)) bucketMap.set(info.key, emptyBucket(info));
+          bucketMap.get(info.key).captainFees += fee;
+        }
+      }
+
+      const series = Array.from(bucketMap.values())
+        .sort((a, b) => a.key.localeCompare(b.key))
+        .map((item) => ({
+          ...item,
+          netProfit: item.revenue - item.refunds - item.expenses - item.captainFees,
+        }));
+
+      // Per-trip/departure breakdown
+      const tripBreakdown = filteredSlots.map((s) => {
+        const sid = String(s._id);
+        const tripObj = s.trip && typeof s.trip === "object" ? s.trip : tripMap.get(String(s.trip || ""));
+        const bAgg = slotBookingsMap.get(sid) || {
+          bookingsCount: 0,
+          cancelledCount: 0,
+          seatsBooked: 0,
+          grossRevenue: 0,
+          refundedAmount: 0,
+        };
+        const slotExpenses = slotExpensesMap.get(sid) || 0;
+        const slotCaptainFee = slotCaptainFeesMap.get(sid) || 0;
+        const slotNetRevenue = bAgg.grossRevenue - bAgg.refundedAmount;
+        const slotNetProfit = slotNetRevenue - slotExpenses - slotCaptainFee;
+
+        return {
+          slotId: sid,
+          tripId: tripObj?._id ? String(tripObj._id) : String(s.trip || ""),
+          tripTitle: tripObj?.title || "Untitled Trip",
+          location: tripObj?.location || "",
+          isPrivate: Boolean(tripObj?.isPrivate),
+          date: s.date,
+          status: getEffectiveSlotStatus(s),
+          totalSlots: Number(s.totalSlots) || 0,
+          bookedSlots: Number(s.bookedSlots) || bAgg.seatsBooked,
+          bookingsCount: bAgg.bookingsCount,
+          cancelledBookingsCount: bAgg.cancelledCount,
+          grossRevenue: bAgg.grossRevenue,
+          refundedAmount: bAgg.refundedAmount,
+          netRevenue: slotNetRevenue,
+          expenses: slotExpenses,
+          captainFees: slotCaptainFee,
+          netProfit: slotNetProfit,
+          captains: slotCaptainsListMap.get(sid) || [],
+        };
+      });
+
+      const captainSummary = Array.from(captainStatsMap.values()).sort(
+        (a, b) => b.tripsAssigned - a.tripsAssigned || b.totalFee - a.totalFee
+      );
+
+      res.json({
+        success: true,
+        filters: {
+          granularity,
+          tripType,
+          startDate: startDateParam,
+          endDate: endDateParam,
+        },
+        tripsSummary: {
+          totalTemplates: filteredTrips.length,
+          totalDepartures: filteredSlots.length,
+          catalogDepartures,
+          privateDepartures,
+          completedTrips,
+          inProgressTrips,
+          upcomingTrips,
+          cancelledTrips,
+          confirmedBookings: confirmedBookingsCount,
+          cancelledBookings: cancelledBookingsCount,
+        },
+        financials: {
+          grossRevenue,
+          refundedAmount,
+          netRevenue,
+          tripExpenses: tripExpensesTotal,
+          captainFees: captainFeesTotal,
+          totalDeductions: refundedAmount + totalExpensesAndFees,
+          netProfit,
+          profitMarginPct,
+        },
+        series,
+        tripBreakdown,
+        captainSummary,
+      });
+    } catch (err) {
+      console.error("Super Admin profit analytics error:", err);
+      res.status(500).json({ success: false, message: "Failed to load profit & trips analytics" });
     }
   });
 
